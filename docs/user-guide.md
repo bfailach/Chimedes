@@ -35,6 +35,7 @@ The app opens with *Carousel*, an original 16-bar waltz in D minor for kalimba: 
 | New track window | **+** opens the new track in a floating window inside the app (like Zen Browser's Glance), over the dimmed canvas, which keeps showing the previous track. Edit it there with the right panel and the transport as usual. Buttons beside it: **close** (Esc or a click outside; the track stays and you go back), **expand** (it becomes the active track on the main canvas) and **discard** (deletes it; can be undone) |
 | Random | **Dice** (or **R**): randomizes the active track right away. **Options** (sliders icon): choose what the dice randomizes (graph, notes, rhythm, instruments, algorithm, everything, or everything on every track); the choice is applied at once and the dice remembers it. Can be undone |
 | Export | Tray icon in the top bar: **WAV** (audio, 48 kHz, 24-bit) or **MIDI**, choosing the length |
+| Hide the right panel | **Tab**, or the panel icon in the top bar (next to export): the panel slides out and the canvas gets the whole width. Press it again to bring the panel back. While it is hidden the letter keys do not play the piano |
 | Zoom | Mouse wheel |
 | Pan | Drag on empty space, or with the middle button |
 | Play / pause | Space bar |

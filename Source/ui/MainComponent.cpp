@@ -120,6 +120,8 @@ MainComponent::MainComponent()
     openButton.onClick = [this] { openProject(); };
     saveButton.onClick = [this] { saveProject(); };
     exportButton.onClick = [this] { showExportMenu(); };
+    panelButton.setToggleState (true, juce::dontSendNotification);
+    panelButton.onClick = [this] { setInspectorShown (! inspectorShown); };
     randomButton.onClick = [this] { applyRandom (randomKind); };
     randomOptionsButton.onClick = [this] { showRandomOptions(); };
     updateRandomTooltip();
@@ -183,7 +185,7 @@ MainComponent::MainComponent()
     projectLabel.setColour (juce::Label::textColourId, theme::textPrimary);
     projectLabel.setFont (theme::sans (13.0f));
     projectLabel.setInterceptsMouseClicks (false, false);
-    for (auto* c : std::initializer_list<juce::Component*> { &logoMark, &newButton, &openButton, &saveButton, &exportButton, &projectLabel })
+    for (auto* c : std::initializer_list<juce::Component*> { &logoMark, &newButton, &openButton, &saveButton, &exportButton, &panelButton, &projectLabel })
         topBar.addAndMakeVisible (c);
     addChildComponent (statusBar);
     statusBar.addAndMakeVisible (statusLabel);
@@ -418,7 +420,7 @@ juce::Rectangle<int> MainComponent::glanceArea() const
     // Between the track list and the right panel, below the top bar and above the
     // bottom bar; the button column sits to the right of the card.
     const auto left = trackList.getRight() + 24;
-    const auto right = inspector.getX() - 16;
+    const auto right = inspectorShown ? inspectorBounds().getX() - 16 : getWidth() - margin;
     const auto top = topBar.getBottom() + 16;
     const auto bottom = (statusBar.isVisible() ? statusBar.getY() : bottomBar.getY()) - 16;
     return { left, top, std::max (200, right - left), std::max (200, bottom - top) };
@@ -632,8 +634,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     // With a node selected, letters play the piano and Enter / Esc save or
     // discard the proposed note.
-    if (inspector.handlePianoKeyPress (key))
+    if (inspectorShown && inspector.handlePianoKeyPress (key))
         return true;
+
+    if (key == juce::KeyPress::tabKey)
+    {
+        setInspectorShown (! inspectorShown);
+        return true;
+    }
 
     if (key == juce::KeyPress::spaceKey)
     {
@@ -683,7 +691,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 bool MainComponent::keyStateChanged (bool)
 {
     // On letter press and release: so they sound while held and form chords.
-    return inspector.handlePianoKeyStateChange();
+    return inspectorShown && inspector.handlePianoKeyStateChange();
 }
 
 void MainComponent::focusLost (FocusChangeType)
@@ -709,14 +717,14 @@ void MainComponent::resized()
 
     area.reduce (margin, margin);
 
-    // Top bar, centred and as wide as its content: logo [new, open, save, export] name •
+    // Top bar, centred and as wide as its content: logo [new, open, save, export | panel] name •
     {
         constexpr int pad = 8;
         constexpr int logoWidth = 30;
         constexpr int logoGap = 10;
         const auto nameWidth = juce::jlimit (60, 320, juce::roundToInt (juce::GlyphArrangement::getStringWidth (
                                                           projectLabel.getFont(), projectLabel.getText())) + 8);
-        const auto width = pad + logoWidth + logoGap + 4 * 40 + 3 * 2 + 12 + nameWidth + 14;
+        const auto width = pad + logoWidth + logoGap + 5 * 40 + 3 * 2 + 8 + 12 + nameWidth + 14;
 
         topBar.setBounds (juce::Rectangle<int> (width, topBarHeight)
                               .withCentre ({ getWidth() / 2, topBarY + topBarHeight / 2 }));
@@ -731,6 +739,8 @@ void MainComponent::resized()
         saveButton.setBounds (bar.removeFromLeft (40));
         bar.removeFromLeft (2);
         exportButton.setBounds (bar.removeFromLeft (40));
+        bar.removeFromLeft (8);
+        panelButton.setBounds (bar.removeFromLeft (40));
         bar.removeFromLeft (12);
         projectLabel.setBounds (bar);
     }
@@ -807,11 +817,41 @@ void MainComponent::resized()
     }
 
     // Floating right panel, vertically centred on the window, clear of the bar.
-    area.removeFromBottom (6);
-    const auto panelHeight = std::min (inspector.getIdealHeight(), area.getHeight());
+    // Hidden, it waits just past the right edge (see setInspectorShown).
+    if (! juce::Desktop::getInstance().getAnimator().isAnimating (&inspector))
+        inspector.setBounds (inspectorBounds());
+}
+
+juce::Rectangle<int> MainComponent::inspectorBounds() const
+{
+    auto area = getLocalBounds().reduced (margin);
+    area.removeFromBottom (barHeight + 10 + (statusBar.isVisible() ? 30 : 0) + 6);
+    const auto panelHeight = std::max (0, std::min (inspector.getIdealHeight(), area.getHeight()));
     const auto centredTop = (getHeight() - panelHeight) / 2;
-    const auto top = juce::jlimit (area.getY(), area.getBottom() - panelHeight, centredTop);
-    inspector.setBounds (area.getRight() - inspectorWidth, top, inspectorWidth, panelHeight);
+    const auto top = juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - panelHeight), centredTop);
+    const auto x = inspectorShown ? area.getRight() - inspectorWidth : getWidth() + 8;
+    return { x, top, inspectorWidth, panelHeight };
+}
+
+void MainComponent::setInspectorShown (bool shouldShow)
+{
+    if (inspectorShown == shouldShow)
+        return;
+
+    inspectorShown = shouldShow;
+    panelButton.setToggleState (shouldShow, juce::dontSendNotification);
+    panelButton.setTooltip (shouldShow ? "Hide panel (Tab)" : "Show panel (Tab)");
+    panelButton.repaint();
+
+    if (! shouldShow)
+        inspector.releasePianoKeys();   // a held note must not keep sounding
+
+    // Slides out to the right, or back in.
+    if (shouldShow)
+        inspector.setVisible (true);
+    juce::Desktop::getInstance().getAnimator().animateComponent (&inspector, inspectorBounds(), 1.0f, 220, false, 0.4, 0.0);
+
+    resized();   // the track window, if open, takes the freed width
 }
 
 // ---------------------------------------------------------------------------
@@ -1302,7 +1342,7 @@ juce::Rectangle<int> MainComponent::freeCanvasArea() const
 {
     return getLocalBounds().reduced (margin)
                .withTrimmedTop (topBarY + topBarHeight + 8 - margin)
-               .withTrimmedRight (inspectorWidth + 16)
+               .withTrimmedRight (inspectorShown ? inspectorWidth + 16 : 0)
                .withTrimmedLeft (230 + 16)
                .withTrimmedBottom (barHeight + 16);
 }

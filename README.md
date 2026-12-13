@@ -39,15 +39,27 @@ Everything can be randomized, from the shape of the graph to the notes, the rhyt
 
 ## Features
 
-- 🌌 **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end. Full undo and redo.
-- 🔀 **Two ways to play**: *timeline* mode, or *algorithm* mode with BFS, DFS, Dijkstra and Prim trees walked by BFS or DFS, with siblings in sequence or together.
-- 🎹 **Notes and chords** from an on-screen keyboard or straight from your computer keyboard.
-- 🔔 **22 synthesized instruments** (piano, electric piano, organ, bells, marimba, harp, strings, choir, pads, basses and more), plus **your own samples** (WAV, AIFF, FLAC, OGG).
-- 🎚️ **Up to 16 tracks** playing at once, each with its own cycle length, for natural polyrhythms.
-- 🎲 **Randomize** the graph, notes, rhythm, instruments or algorithm, one track or all of them, in one undoable step.
-- 💾 **Projects** as readable `.chimedes` JSON files.
-- 📤 **Export** to WAV (48 kHz, 24-bit) or MIDI, to keep working in your DAW.
-- ✨ **Starlight theme**: a star atlas where each note flashes in its own colour as it plays.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/features-light.svg">
+    <img src="docs/images/features-dark.svg" alt="Features: graph editor, two ways to play, notes and chords, 22 instruments, your own samples, 16 tracks, randomize, readable projects, export to WAV and MIDI, Starlight theme" width="100%">
+  </picture>
+</p>
+
+<details>
+<summary><strong>Feature details</strong></summary>
+
+- **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end. Full undo and redo.
+- **Two ways to play**: *timeline* mode, or *algorithm* mode with BFS, DFS, Dijkstra and Prim trees walked by BFS or DFS, with siblings in sequence or together.
+- **Notes and chords** from an on-screen keyboard or straight from your computer keyboard.
+- **22 synthesized instruments** (piano, electric piano, organ, bells, marimba, harp, strings, choir, pads, basses and more), plus **your own samples** (WAV, AIFF, FLAC, OGG).
+- **Up to 16 tracks** playing at once, each with its own cycle length, for natural polyrhythms.
+- **Randomize** the graph, notes, rhythm, instruments or algorithm, one track or all of them, in one undoable step.
+- **Projects** as readable `.chimedes` JSON files.
+- **Export** to WAV (48 kHz, 24-bit) or MIDI, to keep working in your DAW.
+- **Starlight theme**: a star atlas where each note flashes in its own colour as it plays. Press **Tab** to hide the right panel and give the canvas the whole window.
+
+</details>
 
 ## Download
 
@@ -81,6 +93,7 @@ The [user guide](docs/user-guide.md) covers every action, instrument and option.
 | Z / X | Octave down / up |
 | Enter / Esc | Save / discard the proposed note |
 | R | Randomize |
+| Tab | Hide or show the right panel |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+N, Ctrl+O, Ctrl+S | New, open, save |
 | Ctrl+Shift+S | Save as |
@@ -138,7 +151,7 @@ Source/
 ├── audio/    Audio engine, synthesizers and offline rendering (JUCE)
 ├── ui/       JUCE user interface
 └── Main.cpp  Application entry point
-Tools/        Development tools (ChimedesRender, offline rendering to WAV)
+Tools/        Development tools (ChimedesRender for offline rendering; readme_art.py for the README images)
 Tests/        Engine tests
 docs/         User guide and images
 JUCE/         Git submodule (JUCE 9.0.4)
@@ -146,12 +159,28 @@ JUCE/         Git submodule (JUCE 9.0.4)
 
 ## Roadmap
 
-- [x] Graph editor, timeline and algorithm modes
-- [x] Projects, multiple tracks, live editing and custom samples
-- [x] Randomize everything, export to WAV and MIDI
-- [x] Windows release
-- [ ] macOS and Linux releases
-- [ ] Code-signed Windows executable
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/roadmap-light.svg">
+    <img src="docs/images/roadmap-dark.svg" alt="Roadmap drawn as a graph: what shipped in v0.1, then what comes next, then, later, up to version 1.0" width="100%">
+  </picture>
+</p>
+
+The roadmap is a graph too: each row is a theme, read from left to right, and everything leads to 1.0. It comes from comparing Chimedes with other graph and generative sequencers (Nodal, Senode, NodeBeat, Orca, Wotja) and with what a DAW user expects.
+
+<details>
+<summary><strong>Roadmap as a list</strong></summary>
+
+| Theme | Shipped | Next | Then | Later |
+| --- | --- | --- | --- | --- |
+| Editing | ✅ Graph editor, timeline and algorithm modes | Copy and paste nodes and subgraphs | Scenes and song mode | Live recording |
+| Sound | ✅ 22 instruments and your own samples | Mixer: volume, pan, solo | Drum and percussion kit | Effects per track |
+| Generative | ✅ Randomize everything | Scale and key lock | Probability: weighted edges, random walks | Groove: swing, humanize, Euclidean rhythms |
+| Connect | ✅ WAV and MIDI export | MIDI out and in | Clock sync (MIDI clock, Ableton Link) | Host VST3 instruments |
+
+**1.0**: Windows, macOS and Linux builds, with a code-signed Windows executable.
+
+</details>
 
 See the [changelog](CHANGELOG.md) for what changed in each version.
 

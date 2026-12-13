@@ -122,6 +122,12 @@ private:
     // Canvas area not covered by the panels (to frame the graph).
     juce::Rectangle<int> freeCanvasArea() const;
 
+    // The right panel (track, instrument and node) can be hidden to give the
+    // canvas the whole width: Tab or the panel button in the top bar.
+    void setInspectorShown (bool shouldShow);
+    juce::Rectangle<int> inspectorBounds() const;   // where it goes, shown or hidden
+    bool inspectorShown = true;
+
     // Audio
     audio::AudioEngine engine;
     juce::AudioDeviceManager deviceManager;
@@ -155,7 +161,7 @@ private:
     };
 
     // UI
-    FloatingPanel topBar;      // logo, file: new, open, save, export and the project name
+    FloatingPanel topBar;      // logo, file: new, open, save, export, the panel toggle and the project name
     FloatingPanel bottomBar;
     FloatingPanel statusBar;   // warnings (unreachable nodes, audio): only when there is one
     TransportButton stopButton { "Stop", TransportButton::Icon::Stop };
@@ -170,6 +176,7 @@ private:
     IconButton openButton { "Open (Ctrl+O)", IconButton::Icon::Open };
     IconButton saveButton { "Save (Ctrl+S)", IconButton::Icon::Save };
     IconButton exportButton { "Export to WAV or MIDI", IconButton::Icon::Export };
+    IconButton panelButton { "Hide panel (Tab)", IconButton::Icon::Panel };
     IconButton undoButton { "Undo (Ctrl+Z)", IconButton::Icon::Undo };
     IconButton redoButton { "Redo (Ctrl+Y)", IconButton::Icon::Redo };
     juce::Label statusLabel;

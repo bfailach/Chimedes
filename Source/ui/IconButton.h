@@ -11,12 +11,13 @@ namespace chimedes::ui
 
 // Action button drawn as a stroke icon: random (dice), options (sliders), new
 // (sheet), open (folder), save (floppy disk), export (tray), undo and redo (curved
-// arrow), add (plus), close (cross), expand (diagonal arrows) and delete (bin). The
-// name is shown as a tooltip.
+// arrow), add (plus), close (cross), expand (diagonal arrows), delete (bin) and
+// panel (a window with its right-hand column, filled while the toggle state is on).
+// The name is shown as a tooltip.
 class IconButton : public juce::Button
 {
 public:
-    enum class Icon { Random, Options, New, Open, Save, Export, Undo, Redo, Add, Close, Expand, Delete };
+    enum class Icon { Random, Options, New, Open, Save, Export, Undo, Redo, Add, Close, Expand, Delete, Panel };
 
     IconButton (const juce::String& name, Icon iconToUse)
         : juce::Button (name), icon (iconToUse)
@@ -219,6 +220,25 @@ public:
                 disk.lineTo (x + 11.5f, y + 2.0f);
                 disk.addRoundedRectangle (x + 5.0f, y + 10.0f, 8.0f, 6.0f, 1.0f);
                 g.strokePath (disk, stroke);
+                break;
+            }
+
+            case Icon::Panel:
+            {
+                // A window with a column on the right: the side panel. The column is
+                // filled while the panel is shown (toggle state on) and empty when hidden.
+                const auto window = box.reduced (1.5f, 2.5f);
+                const auto column = window.withLeft (window.getRight() - 6.0f);
+
+                if (getToggleState())
+                {
+                    g.setColour (colour.withAlpha (0.35f));
+                    g.fillRoundedRectangle (column.reduced (1.5f), 1.0f);
+                    g.setColour (colour);
+                }
+
+                g.drawRoundedRectangle (window, 2.5f, 1.6f);
+                g.drawLine (column.getX(), window.getY(), column.getX(), window.getBottom(), 1.6f);
                 break;
             }
 
