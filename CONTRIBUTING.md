@@ -22,6 +22,7 @@ ctest --test-dir build-tests --output-on-failure
 - Code, comments, commit messages and UI text are in English.
 - Follow the existing style: C++20, four-space indentation, JUCE naming conventions in `Source/ui` and `Source/audio`, plain C++ with no JUCE dependency in `Source/model` and `Source/engine`.
 - Add or update tests in `Tests/` when you change the model or the engine.
+- Read [the audio engine guide](docs/audio-engine.md) before changing `Source/audio`: nothing in the audio callback may allocate memory or wait.
 - Make sure CI passes.
 - Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -153,7 +154,8 @@ private:
             const auto& note = active[static_cast<std::size_t> (i)];
             if (note.pitch == pitch && note.instrument == instrument)
             {
-                sink (beat, pitch, 0, instrument, false);
+                // If it should have ended before (earlier in this block), it ends then.
+                sink (std::min (beat, note.endBeat), pitch, 0, instrument, false);
                 removeAt (i);
                 break;
             }

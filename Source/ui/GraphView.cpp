@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 #include "model/NoteNames.h"
 #include "model/TrackEditing.h"
@@ -288,6 +289,39 @@ void GraphView::deleteSelection()
         callbacks.edit ([edgeId] (model::Track& t) { model::removeEdge (t, edgeId); });
         setSelection (model::noNode, 0);
     }
+}
+
+void GraphView::nudgeSelection (double dx, double dy)
+{
+    const auto node = getSelectedNode();
+    if (track == nullptr || ! callbacks.edit || node == model::noNode)
+        return;
+
+    callbacks.edit ([=] (model::Track& t)
+    {
+        if (const auto* n = t.findNode (node))
+            model::moveNode (t, node, std::max (0.0, n->x + dx), n->y + dy);
+    });
+}
+
+void GraphView::selectNeighbour (int direction)
+{
+    if (track == nullptr || track->nodes.empty())
+        return;
+
+    std::vector<const model::Node*> order;
+    for (const auto& n : track->nodes)
+        order.push_back (&n);
+    std::sort (order.begin(), order.end(), [] (const model::Node* a, const model::Node* b)
+    {
+        return std::tie (a->x, a->id) < std::tie (b->x, b->id);
+    });
+
+    const auto count = static_cast<int> (order.size());
+    const auto it = std::find_if (order.begin(), order.end(), [this] (const model::Node* n) { return n->id == getSelectedNode(); });
+    const auto next = it == order.end() ? (direction > 0 ? 0 : count - 1)
+                                        : (static_cast<int> (it - order.begin()) + direction + count) % count;
+    selectNode (order[static_cast<std::size_t> (next)]->id);
 }
 
 // ---------------------------------------------------------------------------

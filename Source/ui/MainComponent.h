@@ -47,6 +47,8 @@ public:
     // Opens a project (also from the command line, when double-clicking a file).
     void openFile (const juce::File& file);
 
+    void frameEditor();   // zoom so the edited track fits
+
 private:
     class ProjectChange;
 
@@ -80,7 +82,6 @@ private:
     // The canvas being edited: the track window's when it is open, otherwise the main one.
     GraphView& editorView() noexcept { return glance != nullptr ? glance->graph() : graphView; }
     void clearSelection();
-    void frameEditor();   // zoom so the edited track fits
     void duplicateTrack (std::size_t index);
     void deleteTrack (std::size_t index);
 
@@ -100,6 +101,7 @@ private:
     model::Project projectForExport() const;
 
     // Sound samples
+    void forgetDecodedSamples();              // those the open project does not use
     void syncSamples();                       // decodes new ones and hands them to the engine
     void loadSample (bool forNode);           // "Load sample…"
     std::shared_ptr<const juce::AudioBuffer<float>> decodeSample (const juce::File& file, double& sampleRate,
@@ -137,7 +139,9 @@ private:
     model::Project project;
     std::size_t active = 0;
     std::vector<std::shared_ptr<const engine::Schedule>> schedules;   // one per track
-    juce::UndoManager undoManager;
+    // Each entry keeps the whole project before and after. The history is limited by
+    // its size (in KB, see ProjectChange), but always keeps the last 30 changes.
+    juce::UndoManager undoManager { 64 * 1024, 30 };
     std::optional<model::Project> gestureStart;
 
     // Open file (empty = untitled) and the last saved state, to know if there are changes.
@@ -175,7 +179,7 @@ private:
     IconButton newButton { "New (Ctrl+N)", IconButton::Icon::New };
     IconButton openButton { "Open (Ctrl+O)", IconButton::Icon::Open };
     IconButton saveButton { "Save (Ctrl+S)", IconButton::Icon::Save };
-    IconButton exportButton { "Export to WAV or MIDI", IconButton::Icon::Export };
+    IconButton exportButton { "Export to WAV or MIDI (Ctrl+E)", IconButton::Icon::Export };
     IconButton panelButton { "Hide panel (Tab)", IconButton::Icon::Panel };
     IconButton undoButton { "Undo (Ctrl+Z)", IconButton::Icon::Undo };
     IconButton redoButton { "Redo (Ctrl+Y)", IconButton::Icon::Redo };

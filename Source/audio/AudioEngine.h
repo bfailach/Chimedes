@@ -21,13 +21,17 @@ namespace chimedes::audio
 // Threading rules:
 //   - publishSchedule, play, pause, stop, setBpm, collectGarbage and preview notes
 //     (previewNoteOn/Off): UI thread only.
-//   - getNextAudioBlock: audio thread only. It neither allocates nor locks.
-//   - Old schedules are never freed on the audio thread: collectGarbage does it on
-//     the UI thread once audio can no longer be using them.
+//   - getNextAudioBlock: audio thread only. It does not allocate or free memory
+//     (Tests/audio checks it). Schedules, transport and preview notes arrive through
+//     atomics and a lock-free queue. The only lock is the one inside
+//     juce::Synthesiser; the UI takes it just to swap the list of samples, an
+//     exchange of pointers, when a sample is loaded or removed.
+//   - Old schedules and samples are never freed on the audio thread: collectGarbage
+//     does it on the UI thread once audio can no longer be using them.
 class AudioEngine : public juce::AudioSource
 {
 public:
-    static constexpr int maxTracks = 16;
+    static constexpr int maxTracks = static_cast<int> (model::maxTracks);
     static constexpr int voicesPerTrack = 24;
 
     AudioEngine();
@@ -58,8 +62,11 @@ public:
     // Beats elapsed since playback started (for the timeline).
     double getPositionBeats() const noexcept { return positionBeats.load(); }
 
-    // Frees retired schedules that audio no longer uses. Call it periodically.
+    // Frees retired schedules and samples that audio no longer uses. Call it periodically.
     void collectGarbage();
+
+    // How many retired schedules and sounds are still waiting to be freed.
+    int getNumRetired() const noexcept;
 
     // Preview notes (playing the panel's keyboard). They sound even when not
     // playing and do not affect the tracks. If the queue is full, they are dropped.
@@ -130,15 +137,9 @@ private:
 
     static constexpr int sampleVoicesPerTrack = 12;
 
-    // Removed samples: kept for a while so they are never freed on the audio
-    // thread (a voice may still be finishing them).
-    struct RetiredSamples
-    {
-        std::vector<SampleData> samples;
-        int ticks = 0;
-    };
-    std::vector<SampleData> currentSamples;
-    std::vector<RetiredSamples> retiredSamples;
+    // Removed sounds: kept until this is their last reference, so a voice that is
+    // still finishing one never frees it on the audio thread.
+    juce::ReferenceCountedArray<juce::SynthesiserSound> retiredSounds;   // UI only
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioEngine)
 };

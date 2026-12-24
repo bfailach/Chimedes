@@ -150,6 +150,17 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
     const auto channels = midiChannels (project);
     const auto channelOf = [&channels] (model::InstrumentId id) { return channels.at (id); };
 
+    // Channels used by more than one program (only with more than 15 instruments).
+    std::map<int, std::set<int>> programsByChannel;
+    for (const auto& [id, channel] : channels)
+        if (const auto program = model::instruments::gmProgram (id); program >= 0)
+            programsByChannel[channel].insert (program);
+    const auto isShared = [&programsByChannel] (int channel)
+    {
+        const auto it = programsByChannel.find (channel);
+        return it != programsByChannel.end() && it->second.size() > 1;
+    };
+
     Writer file;
     file.text ("MThd");
     file.u32 (6);
@@ -176,16 +187,17 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
         std::vector<MidiEvent> events;
         events.push_back (metaText (0x03, track->name.empty() ? std::string ("Track") : track->name));
 
-        // Program change at the start on every built-in instrument channel.
+        // Program change at the start on every built-in instrument channel. A channel
+        // shared by several programs gets one before each note instead (below).
         std::set<std::pair<int, int>> programs;
         for (const auto& e : schedule.events)
-            if (const auto program = model::instruments::gmProgram (e.instrument); program >= 0)
+            if (const auto program = model::instruments::gmProgram (e.instrument); program >= 0 && ! isShared (channelOf (e.instrument)))
                 programs.insert ({ channelOf (e.instrument), program });
         for (const auto& [channel, program] : programs)
             events.push_back ({ 0, -1, { static_cast<std::uint8_t> (0xc0 | channel), static_cast<std::uint8_t> (program) } });
 
         // The cycle loops that fit in the length; notes are cut at the end.
-        struct Note { std::uint32_t start, end; int channel, pitch, velocity; };
+        struct Note { std::uint32_t start, end; int channel, pitch, velocity, program; };
         std::vector<Note> notes;
 
         for (double offset = 0.0; offset < lengthBeats - 1e-9; offset += schedule.cycleLengthBeats)
@@ -198,7 +210,7 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
                 const auto end = std::min (start + e.durationBeats, lengthBeats);
                 for (const auto pitch : e.pitches)
                     notes.push_back ({ toTicks (start), std::max (toTicks (start) + 1, toTicks (end)),
-                                       channelOf (e.instrument), std::clamp (pitch, 0, 127), std::clamp (e.velocity, 1, 127) });
+                                       channelOf (e.instrument), std::clamp (pitch, 0, 127), std::clamp (e.velocity, 1, 127), model::instruments::gmProgram (e.instrument) });
             }
 
         // The same note on the same channel cannot overlap in MIDI: the previous one
@@ -221,6 +233,8 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
         {
             const auto channel = static_cast<std::uint8_t> (n.channel);
             const auto pitch = static_cast<std::uint8_t> (n.pitch);
+            if (n.program >= 0 && isShared (n.channel))
+                events.push_back ({ n.start, 1, { static_cast<std::uint8_t> (0xc0 | channel), static_cast<std::uint8_t> (n.program) } });
             events.push_back ({ n.start, 1, { static_cast<std::uint8_t> (0x90 | channel), pitch, static_cast<std::uint8_t> (n.velocity) } });
             events.push_back ({ n.end, 0, { static_cast<std::uint8_t> (0x80 | channel), pitch, 0 } });
         }

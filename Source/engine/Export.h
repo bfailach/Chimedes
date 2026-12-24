@@ -26,7 +26,8 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
 
 // MIDI channel (0..15) of each instrument the sounding tracks use, in the order
 // they first appear. There are 15 usable channels: from the 16th instrument on,
-// channels are shared again from the first one.
+// channels are shared again from the first one, and each note on a shared channel
+// carries its own program change.
 std::map<model::InstrumentId, int> midiChannels (const model::Project& project);
 
 } // namespace chimedes::engine

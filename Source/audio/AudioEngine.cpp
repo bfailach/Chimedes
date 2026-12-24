@@ -10,13 +10,19 @@ namespace
 {
     // Sink that drops messages (when turning notes off, the synth already handles it).
     constexpr auto ignoreMessages = [] (double, int, int, int, bool) {};
+
+    // Room for the messages of one piece of audio (up to 1024 samples or a device
+    // block). A note uses about 20 bytes, so this is over 3000 notes in a piece.
+    constexpr std::size_t midiBytes = 64 * 1024;
 }
 
 AudioEngine::AudioEngine()
 {
+    std::uint32_t firstNote = 0;
     for (auto& slot : slots)
     {
         slot = std::make_unique<TrackSlot>();
+        slot->synth.setFirstNoteNumber (firstNote += 100003);
 
         // One sound for every built-in (they share a channel; see InstrumentSynth.h).
         slot->synth.addSound (new InstrumentSound());
@@ -65,11 +71,11 @@ void AudioEngine::prepareToPlay (int samplesPerBlockExpected, double newSampleRa
     for (auto& slot : slots)
     {
         slot->synth.setCurrentPlaybackSampleRate (newSampleRate);
-        slot->midi.ensureSize (8192);  // so nothing is allocated inside the audio callback
+        slot->midi.ensureSize (midiBytes);  // so nothing is allocated inside the audio callback
     }
 
     previewSynth.setCurrentPlaybackSampleRate (newSampleRate);
-    previewMidi.ensureSize (4096);
+    previewMidi.ensureSize (midiBytes);
 }
 
 void AudioEngine::releaseResources()
@@ -78,7 +84,11 @@ void AudioEngine::releaseResources()
 
 void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
 {
+    const juce::ScopedNoDenormals noDenormals;   // decaying tails must not get slow
     block.clearActiveBufferRegion();
+
+    // Both are read here: a pause left pending by a stop would cut the next notes.
+    const bool pauseNow = pauseRequested.exchange (false);
 
     if (stopRequested.exchange (false))
     {
@@ -92,7 +102,7 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
         position = 0.0;
         positionBeats.store (0.0);
     }
-    else if (pauseRequested.exchange (false))
+    else if (pauseNow)
     {
         for (auto& slot : slots)
         {
@@ -101,12 +111,21 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
         }
     }
 
-    // Takes each track's latest schedule and announces which one it is using.
+    // Takes each track's latest schedule. It is announced first and then read again:
+    // if it is still the current one, collectGarbage has seen, or will see, that it
+    // is in use. If the UI published another one meanwhile, that one is taken.
     for (auto& slot : slots)
     {
-        const auto* schedule = slot->pending.load (std::memory_order_acquire);
+        const auto* schedule = slot->pending.load();
+        for (;;)
+        {
+            slot->inUse.store (schedule);
+            const auto* latest = slot->pending.load();
+            if (latest == schedule)
+                break;
+            schedule = latest;
+        }
         slot->sequencer.setSchedule (schedule);
-        slot->inUse.store (schedule, std::memory_order_release);
     }
 
     const bool isRunning = playing.load();
@@ -222,7 +241,9 @@ void AudioEngine::renderTrack (TrackSlot& slot, juce::AudioBuffer<float>& buffer
 
     slot.sequencer.process (fromBeat, toBeat, [&] (double beat, int pitch, int velocity, int instrument, bool isNoteOn)
     {
-        const auto offset = std::clamp (static_cast<int> ((beat - fromBeat) / beatsPerSample), 0, numSamples - 1);
+        // The first sample at or after the beat. The tiny margin absorbs the rounding of
+        // the division, which could otherwise move a note one sample.
+        const auto offset = std::clamp (static_cast<int> (std::ceil ((beat - fromBeat) / beatsPerSample - 1.0e-6)), 0, numSamples - 1);
         // Samples: their own channel. Built-ins: the shared channel, after a
         // program change that says which instrument (see InstrumentSynth.h).
         const auto channel = engineChannelFor (instrument);
@@ -245,7 +266,11 @@ void AudioEngine::renderTrack (TrackSlot& slot, juce::AudioBuffer<float>& buffer
 
 void AudioEngine::publishSchedule (int slot, std::shared_ptr<const engine::Schedule> schedule)
 {
-    jassert (slot >= 0 && slot < maxTracks);
+    if (slot < 0 || slot >= maxTracks)
+    {
+        jassertfalse;
+        return;
+    }
 
     for (auto& p : published)
         if (p.slot == slot && p.retiredTicks < 0)
@@ -256,38 +281,41 @@ void AudioEngine::publishSchedule (int slot, std::shared_ptr<const engine::Sched
     if (schedule != nullptr)
         published.push_back ({ std::move (schedule), slot, -1 });
 
-    slots[static_cast<std::size_t> (slot)]->pending.store (raw, std::memory_order_release);
+    slots[static_cast<std::size_t> (slot)]->pending.store (raw);
 }
 
 void AudioEngine::setSamples (const std::vector<SampleData>& samples)
 {
-    const auto replace = [&samples] (juce::Synthesiser& synth)
+    const auto replace = [this, &samples] (InstrumentSynthesiser& synth)
     {
-        for (int i = synth.getNumSounds(); --i >= 0;)
-            if (dynamic_cast<SampleSound*> (synth.getSound (i).get()) != nullptr)
-                synth.removeSound (i);
-
+        juce::ReferenceCountedArray<juce::SynthesiserSound> list;
+        list.add (new InstrumentSound());
         for (const auto& s : samples)
             if (s.buffer != nullptr && s.buffer->getNumSamples() > 1)
-                synth.addSound (new SampleSound (s));
+                list.add (new SampleSound (s));
+
+        synth.swapSounds (list);
+        retiredSounds.addArray (list);
     };
 
     for (auto& slot : slots)
         replace (slot->synth);
     replace (previewSynth);
+}
 
-    retiredSamples.push_back ({ std::move (currentSamples), 0 });
-    currentSamples = samples;
+int AudioEngine::getNumRetired() const noexcept
+{
+    return retiredSounds.size()
+         + static_cast<int> (std::count_if (published.begin(), published.end(), [] (const Published& p) { return p.retiredTicks >= 0; }));
 }
 
 void AudioEngine::collectGarbage()
 {
-    // Samples removed a couple of seconds ago: no voice can be using them.
-    for (auto& r : retiredSamples)
-        ++r.ticks;
-    retiredSamples.erase (std::remove_if (retiredSamples.begin(), retiredSamples.end(),
-                                          [] (const RetiredSamples& r) { return r.ticks > 8; }),
-                          retiredSamples.end());
+    // Removed sounds that no voice holds any more. They are out of the synthesisers'
+    // lists, so no new note can take them.
+    for (int i = retiredSounds.size(); --i >= 0;)
+        if (retiredSounds.getObjectPointerUnchecked (i)->getReferenceCount() == 1)
+            retiredSounds.remove (i);
 
     // A retired schedule is freed after two calls (hundreds of milliseconds, much
     // longer than an audio block) and only if audio is not using it.
@@ -298,7 +326,7 @@ void AudioEngine::collectGarbage()
     published.erase (std::remove_if (published.begin(), published.end(), [this] (const Published& p)
     {
         return p.retiredTicks >= 2
-            && slots[static_cast<std::size_t> (p.slot)]->inUse.load (std::memory_order_acquire) != p.schedule.get();
+            && slots[static_cast<std::size_t> (p.slot)]->inUse.load() != p.schedule.get();
     }), published.end());
 }
 

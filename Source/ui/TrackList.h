@@ -22,7 +22,7 @@ namespace chimedes::ui
 class TrackList : public juce::Component
 {
 public:
-    static constexpr int maxTracks = 16;   // one per audio engine slot
+    static constexpr int maxTracks = model::maxTracks;
 
     TrackList();
     ~TrackList() override;

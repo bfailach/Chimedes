@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +15,9 @@ using TrackId      = std::uint32_t;
 using InstrumentId = std::uint32_t;
 
 inline constexpr NodeId noNode = 0;
+
+// The audio engine has a fixed slot per track, so a project cannot have more.
+inline constexpr std::size_t maxTracks = 16;
 
 struct Node
 {
