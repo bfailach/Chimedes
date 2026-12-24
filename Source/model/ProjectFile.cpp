@@ -5,11 +5,14 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -21,9 +24,30 @@ namespace
     // -----------------------------------------------------------------------
     // Minimal JSON: just what this format needs, with no JUCE dependency (so the
     // engine and its tests still build on their own). Numbers are read and
-    // written with <charconv>, which does not depend on the system language (a
-    // decimal comma on a Spanish Windows does not break the file).
+    // written without depending on the system language (a decimal comma on a
+    // Spanish Windows does not break the file).
     // -----------------------------------------------------------------------
+
+    // Reads the number at `begin` and returns where it ends, or nullptr if there is
+    // none or it does not fit in a double. The standard library Apple ships did not
+    // have std::from_chars for doubles for years; there, a stream with the classic
+    // locale does the same.
+    const char* readDouble (const char* begin, const char* end, double& value)
+    {
+       #if defined (__cpp_lib_to_chars) && ! defined (CHIMEDES_NO_FROM_CHARS)
+        const auto [next, error] = std::from_chars (begin, end, value);
+        return error == std::errc() ? next : nullptr;
+       #else
+        const auto* next = begin;
+        while (next != end && ((*next >= '0' && *next <= '9') || *next == '-' || *next == '+'
+                               || *next == '.' || *next == 'e' || *next == 'E'))
+            ++next;
+        std::istringstream stream (std::string (begin, next));
+        stream.imbue (std::locale::classic());
+        stream >> value;
+        return ! stream.fail() && stream.peek() == std::istringstream::traits_type::eof() ? next : nullptr;
+       #endif
+    }
 
     struct Json;
     using JsonArray = std::vector<Json>;
@@ -176,8 +200,8 @@ namespace
             const auto* begin = text.data() + pos;
             const auto* end = text.data() + text.size();
             double value = 0.0;
-            const auto [next, error] = std::from_chars (begin, end, value);
-            if (error != std::errc() || ! std::isfinite (value))
+            const auto* next = readDouble (begin, end, value);
+            if (next == nullptr || ! std::isfinite (value))
                 fail ("invalid number");
             pos += static_cast<std::size_t> (next - begin);
             return value;
@@ -215,13 +239,23 @@ namespace
                     case 'f': out += '\f'; break;
                     case 'u':
                     {
-                        if (pos + 4 > text.size())
-                            fail ("incomplete \\u escape");
-                        unsigned code = 0;
-                        const auto [p, err] = std::from_chars (text.data() + pos, text.data() + pos + 4, code, 16);
-                        if (err != std::errc() || p != text.data() + pos + 4)
-                            fail ("invalid \\u escape");
-                        pos += 4;
+                        auto code = parseHex4();
+
+                        // Characters outside the basic plane (emoji, for example) come as
+                        // two escapes. Half a pair is not a character: it becomes U+FFFD.
+                        if (code >= 0xD800 && code < 0xDC00 && text.compare (pos, 2, "\\u") == 0)
+                        {
+                            const auto back = pos;
+                            pos += 2;
+                            const auto low = parseHex4();
+                            if (low >= 0xDC00 && low < 0xE000)
+                                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                            else
+                                pos = back;
+                        }
+                        if (code >= 0xD800 && code < 0xE000)
+                            code = 0xFFFD;
+
                         appendUtf8 (out, code);
                         break;
                     }
@@ -230,6 +264,18 @@ namespace
             }
 
             fail ("missing closing quote of a string");
+        }
+
+        unsigned parseHex4()
+        {
+            if (pos + 4 > text.size())
+                fail ("incomplete \\u escape");
+            unsigned code = 0;
+            const auto [p, err] = std::from_chars (text.data() + pos, text.data() + pos + 4, code, 16);
+            if (err != std::errc() || p != text.data() + pos + 4)
+                fail ("invalid \\u escape");
+            pos += 4;
+            return code;
         }
 
         static void appendUtf8 (std::string& out, unsigned code)
@@ -241,6 +287,13 @@ namespace
             else if (code < 0x800)
             {
                 out += static_cast<char> (0xC0 | (code >> 6));
+                out += static_cast<char> (0x80 | (code & 0x3F));
+            }
+            else if (code >= 0x10000)
+            {
+                out += static_cast<char> (0xF0 | (code >> 18));
+                out += static_cast<char> (0x80 | ((code >> 12) & 0x3F));
+                out += static_cast<char> (0x80 | ((code >> 6) & 0x3F));
                 out += static_cast<char> (0x80 | (code & 0x3F));
             }
             else
@@ -361,8 +414,10 @@ namespace
     {
         Node n;
         n.id = idOr (o, "id", noNode);
-        n.x = numberOr (o, "x", 0.0);
-        n.y = numberOr (o, "y", 0.0);
+        // A limit far beyond any real graph (10 000 beats), so the canvas and the
+        // schedule never work with numbers that lose precision.
+        n.x = std::clamp (numberOr (o, "x", 0.0), -1.0e6, 1.0e6);
+        n.y = std::clamp (numberOr (o, "y", 0.0), -1.0e6, 1.0e6);
         n.durationBeats = std::clamp (numberOr (o, "duration", 1.0), 0.05, 64.0);
         n.velocity = static_cast<int> (std::clamp (std::round (numberOr (o, "velocity", 100.0)), 1.0, 127.0));
         n.instrument = idOr (o, "instrument", 0);
@@ -414,7 +469,10 @@ namespace
             if (n.id == noNode)
                 n.id = nextId++;
 
-        const auto exists = [&t] (NodeId id) { return t.findNode (id) != nullptr; };
+        std::unordered_set<NodeId> ids;
+        for (const auto& n : t.nodes)
+            ids.insert (n.id);
+        const auto exists = [&ids] (NodeId id) { return ids.count (id) > 0; };
 
         // Edges: only between nodes that exist, with no loops or duplicates.
         std::set<std::pair<NodeId, NodeId>> seen;
@@ -564,10 +622,26 @@ ProjectLoadResult projectFromJson (const std::string& json)
 
     if (const auto* f = field (*object, "tracks"); f != nullptr && f->array() != nullptr)
     {
+        if (f->array()->size() > maxTracks)
+        {
+            result.error = "The project has " + std::to_string (f->array()->size()) + " tracks; the most Chimedes can play is "
+                         + std::to_string (maxTracks) + ".";
+            return result;
+        }
+
         TrackId nextTrack = 1;
         for (const auto& item : *f->array())
             if (const auto* obj = item.object())
                 result.project.tracks.push_back (readTrack (*obj, nextTrack++));
+
+        // Track ids: a missing (0) or repeated one gets a new number.
+        std::set<TrackId> usedTracks;
+        for (auto& t : result.project.tracks)
+        {
+            while (t.id == 0 || usedTracks.count (t.id) > 0)
+                t.id = nextTrack++;
+            usedTracks.insert (t.id);
+        }
     }
 
     // Samples: id between 7 and 16, not repeated and with a path; the rest are dropped.

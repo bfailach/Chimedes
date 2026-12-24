@@ -49,7 +49,7 @@ Everything can be randomized, from the shape of the graph to the notes, the rhyt
 <details>
 <summary><strong>Feature details</strong></summary>
 
-- **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end. Full undo and redo.
+- **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end, with undo and redo for every change to the graph and the tracks (not the tempo).
 - **Two ways to play**: *timeline* mode, or *algorithm* mode with BFS, DFS, Dijkstra and Prim trees walked by BFS or DFS, with siblings in sequence or together.
 - **Notes and chords** from an on-screen keyboard or straight from your computer keyboard.
 - **22 synthesized instruments** (piano, electric piano, organ, bells, marimba, harp, strings, choir, pads, basses and more), plus **your own samples** (WAV, AIFF, FLAC, OGG).
@@ -89,6 +89,9 @@ The [user guide](docs/user-guide.md) covers every action, instrument and option.
 | Space | Play / pause |
 | Double-click | New node |
 | Delete, Backspace | Delete selection |
+| Arrows | Move the selected node 0.05 beats (0.25 with Shift) |
+| Ctrl+Left, Ctrl+Right | Select the previous or next node |
+| Home | Stop and go back to the start |
 | A W S E D F T G Y H U J K O L P | Play notes (several at once for a chord) |
 | Z / X | Octave down / up |
 | Enter / Esc | Save / discard the proposed note |
@@ -97,6 +100,10 @@ The [user guide](docs/user-guide.md) covers every action, instrument and option.
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+N, Ctrl+O, Ctrl+S | New, open, save |
 | Ctrl+Shift+S | Save as |
+| Ctrl+E | Export |
+| Ctrl+0 | Zoom to fit |
+
+On macOS, use Cmd instead of Ctrl.
 
 </details>
 
@@ -122,8 +129,10 @@ cmake --build build --config Release
 
 If you already cloned without submodules, run `git submodule update --init`.
 
+New to C++? You need three things: a compiler, [CMake](https://cmake.org/download/) and Git. CMake reads `CMakeLists.txt` and prepares the project for your compiler (the first `cmake` line); the second one compiles it. The first build also compiles JUCE, so it takes several minutes; later builds only compile what changed. If `cmake` says it cannot find JUCE, the submodule is missing.
+
 - **Windows**: Visual Studio 2022 or later. The app is in `build/Chimedes_artefacts/Release/Chimedes.exe`.
-- **macOS**: Xcode.
+- **macOS**: Xcode. The app has not been built or tested on macOS yet; only the engine tests run there, in CI.
 - **Linux** (Ubuntu/Debian) needs these headers:
 
   ```sh
@@ -132,15 +141,25 @@ If you already cloned without submodules, run `git submodule update --init`.
     libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
   ```
 
+  The app is in `build/Chimedes_artefacts/Release/Chimedes`. Checked on Ubuntu 24.04 with GCC 13.
+
 ### Tests
 
-The model and the engine do not depend on JUCE, so their tests build in seconds:
+The model and the engine do not depend on JUCE, so their tests build without it:
 
 ```sh
 cmake -S . -B build-tests -DCHIMEDES_BUILD_APP=OFF
 cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
+
+The full build adds `ChimedesAudioTests`, which runs the audio engine without a sound card: it checks that the audio callback does not allocate memory, that samples and schedules can be replaced while they play, note timing and the WAV export. After building the app, run both with:
+
+```sh
+ctest --test-dir build -C Release --output-on-failure
+```
+
+[docs/audio-engine.md](docs/audio-engine.md) explains how the audio engine works and the rules a change must follow.
 
 ## Project structure
 
@@ -152,8 +171,8 @@ Source/
 ├── ui/       JUCE user interface
 └── Main.cpp  Application entry point
 Tools/        Development tools (ChimedesRender for offline rendering; readme_art.py for the README images)
-Tests/        Engine tests
-docs/         User guide and images
+Tests/        Engine tests, and audio engine tests in Tests/audio
+docs/         User guide, audio engine, engineering review and images
 JUCE/         Git submodule (JUCE 9.0.4)
 ```
 

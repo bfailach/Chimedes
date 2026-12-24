@@ -25,6 +25,7 @@ The app opens with *Carousel*, an original 16-bar waltz in D minor for kalimba: 
 | Connect | Drag from the edge of a node to another |
 | Select | Click a node or an edge |
 | Delete | Delete or Backspace, with something selected |
+| Move a node with the keyboard | Arrows (0.05 beats, or 0.25 with Shift). **Ctrl+Left** and **Ctrl+Right** select the previous or next node from left to right |
 | Start and end | Right-click a node, or the buttons in the right panel |
 | Node notes | Keyboard in the right panel: a click proposes a note and plays it, Shift+click builds chords; `<` `>` change octave. The proposal gets a white outline and is saved with Enter |
 | Instrument | Right panel: the track's in an always-open list with an icon per instrument (it uses the panel's free space and scrolls; it shrinks while a node is being edited), and, if you like, another for each node in its drop-down |
@@ -34,11 +35,12 @@ The app opens with *Carousel*, an original 16-bar waltz in D minor for kalimba: 
 | Tracks | Left panel: a click makes a track active (the one shown and edited on the canvas; the others keep playing but are not drawn, so graphs never overlap), a double-click renames it, the speaker mutes it, **+** adds one (up to 16) and a right-click duplicates or deletes. Everything can be undone |
 | New track window | **+** opens the new track in a floating window inside the app (like Zen Browser's Glance), over the dimmed canvas, which keeps showing the previous track. Edit it there with the right panel and the transport as usual. Buttons beside it: **close** (Esc or a click outside; the track stays and you go back), **expand** (it becomes the active track on the main canvas) and **discard** (deletes it; can be undone) |
 | Random | **Dice** (or **R**): randomizes the active track right away. **Options** (sliders icon): choose what the dice randomizes (graph, notes, rhythm, instruments, algorithm, everything, or everything on every track); the choice is applied at once and the dice remembers it. Can be undone |
-| Export | Tray icon in the top bar: **WAV** (audio, 48 kHz, 24-bit) or **MIDI**, choosing the length |
+| Export | Tray icon in the top bar, or **Ctrl+E**: **WAV** (audio, 48 kHz, 24-bit) or **MIDI**, choosing the length |
 | Hide the right panel | **Tab**, or the panel icon in the top bar (next to export): the panel slides out and the canvas gets the whole width. Press it again to bring the panel back. While it is hidden the letter keys do not play the piano |
-| Zoom | Mouse wheel |
+| Zoom | Mouse wheel; **Ctrl+0** fits the whole graph |
 | Pan | Drag on empty space, or with the middle button |
 | Play / pause | Space bar |
+| Stop | Stop button, or **Home** |
 | Undo / redo | Arrow icons in the bottom bar, Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 
 The first two nodes of an empty track become the start and the end automatically. Node rings: green = start, violet = end, orange = unreachable. Note names show faintly next to each node and brighten on hover or selection; the time ruler only appears in timeline mode. Nodes that cannot be reached from the start are marked in orange, and the track stays silent until that is fixed.
@@ -63,7 +65,7 @@ Each track is an independent graph with its own options (mode, tree, traversal, 
 
 A project is saved as `.chimedes`: a readable JSON file with the BPM, the track options and every node and edge on its own line. The file name appears in the top bar and in the window title, with a dot (•) when there are unsaved changes. On Windows a project can be opened by dragging it onto `Chimedes.exe` or passing it as an argument.
 
-When opening, missing fields take their default value, out-of-range values are clamped and edges to nodes that do not exist are dropped, so a hand-edited file never leaves the app in an impossible state. If the file is damaged, the message says on which line. When saving, a temporary file is written first: if anything fails, the previous file stays intact.
+When opening, missing fields take their default value, out-of-range values are clamped and edges to nodes that do not exist are dropped, so a hand-edited file does not leave the app in an impossible state. If the file is damaged, the message says on which line. A file with more than 16 tracks is not opened, because the audio engine has 16. When saving, a temporary file is written first: if anything fails, the previous file stays intact.
 
 ## Instruments
 
@@ -110,8 +112,8 @@ From the tray icon in the top bar. Before choosing the file you choose the lengt
 
 Only unmuted tracks play.
 
-- **WAV**: the audio exactly as it sounds, with the same engine, instruments and samples, rendered faster than real time with a progress bar and a cancel button. Stereo, 48 kHz, 24-bit, with a 2-second tail at the end so notes can die out. If the mix goes over 0 dB, the whole thing is turned down so it does not clip.
-- **MIDI**: a standard file (format 1) with a tempo track and one MIDI track per track, with its name. Each instrument goes on its own channel (channel 10, General MIDI percussion, is never used; with more than 15 instruments, channels are shared again) and the built-ins get a similar General MIDI program (piano, marimba, string ensemble, choir aahs, synth bass…). Samples get no program: assign whatever sound you like in the destination app.
+- **WAV**: rendered with the same engine, instruments and samples as playback, faster than real time with a progress bar and a cancel button. Stereo, 48 kHz, 24-bit, with a 2-second tail at the end so notes can die out. If the mix goes over 0 dB, the whole thing is turned down so it does not clip.
+- **MIDI**: a standard file (format 1) with a tempo track and one MIDI track per track, with its name. Each instrument goes on its own channel (channel 10, General MIDI percussion, is never used; with more than 15 instruments, channels are shared again, and each note on a shared channel says which program it uses; a program change there can affect a note that is still sounding) and the built-ins get a similar General MIDI program (piano, marimba, string ensemble, choir aahs, synth bass…). Samples get no program: assign whatever sound you like in the destination app.
 
 ## How a graph sounds
 

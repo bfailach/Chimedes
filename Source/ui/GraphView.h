@@ -69,6 +69,11 @@ public:
     void selectNode (model::NodeId node);
     void deleteSelection();
 
+    // For the keyboard: moves the selected node, and selects the next one (+1) or the
+    // previous one (-1) from left to right.
+    void nudgeSelection (double dx, double dy);
+    void selectNeighbour (int direction);
+
     // juce::Component
     void paint (juce::Graphics& g) override;
     void mouseMove (const juce::MouseEvent& e) override;

@@ -1,5 +1,7 @@
 #include "TestFramework.h"
 
+#include <set>
+
 #include "model/DemoProject.h"
 #include "model/ProjectFile.h"
 #include "model/Randomizer.h"
@@ -167,4 +169,67 @@ TEST ("project: without samples, the file has no samples section")
     model::Project p;
     p.tracks = { model::makeDemoTrack() };
     CHECK (model::projectToJson (p).find ("samples") == std::string::npos);
+}
+
+TEST ("project: more tracks than the engine can play are refused, with the reason")
+{
+    model::Project p;
+    for (std::size_t i = 0; i < model::maxTracks; ++i)
+    {
+        p.tracks.push_back (model::makeDemoTrack());
+        p.tracks.back().id = static_cast<model::TrackId> (i + 1);
+    }
+    CHECK (model::projectFromJson (model::projectToJson (p)).ok);
+
+    p.tracks.push_back (model::makeDemoTrack());
+    const auto loaded = model::projectFromJson (model::projectToJson (p));
+    CHECK (! loaded.ok);
+    CHECK (loaded.error.find ("17 tracks") != std::string::npos);
+}
+
+TEST ("project: missing and repeated track ids get a new number")
+{
+    const auto loaded = model::projectFromJson (R"({ "format": "chimedes", "tracks": [
+        { "id": 2 }, { "id": 2 }, { "id": 0 }, {}, { "id": 1 } ] })");
+    REQUIRE (loaded.ok);
+    REQUIRE (loaded.project.tracks.size() == 5);
+
+    std::set<model::TrackId> ids;
+    for (const auto& t : loaded.project.tracks)
+    {
+        CHECK (t.id != 0);
+        ids.insert (t.id);
+    }
+    CHECK (ids.size() == 5);
+    CHECK (loaded.project.tracks[0].id == 2);
+}
+
+TEST ("project: positions are kept within limits and numbers are read exactly")
+{
+    const auto loaded = model::projectFromJson (R"({ "format": "chimedes", "bpm": 1.205e2, "tracks": [ { "nodes": [
+        { "id": 1, "x": 1e300, "y": -1e300 }, { "id": 2, "x": -12.75, "y": 0.1 } ] } ] })");
+    REQUIRE (loaded.ok);
+    CHECK_NEAR (loaded.project.bpm, 120.5);
+    const auto& nodes = loaded.project.tracks[0].nodes;
+    CHECK_NEAR (nodes[0].x, 1.0e6);
+    CHECK_NEAR (nodes[0].y, -1.0e6);
+    CHECK (nodes[1].x == -12.75);
+    CHECK (nodes[1].y == 0.1);
+
+    for (const auto* bad : { "1e999", "-", "1.2.3", "12abc" })
+        CHECK (! model::projectFromJson (std::string (R"({ "format": "chimedes", "bpm": )") + bad + " }").ok);
+}
+
+TEST ("project: characters written as escapes, also outside the basic plane")
+{
+    const auto name = [] (const std::string& s)
+    {
+        const auto loaded = model::projectFromJson (R"({ "format": "chimedes", "tracks": [ { "name": ")" + s + R"(" } ] })");
+        return loaded.ok ? loaded.project.tracks[0].name : std::string ("<error>");
+    };
+    CHECK (name (R"(\u00e9)") == "\xc3\xa9");
+    CHECK (name (R"(\ud83c\udfb5)") == "\xf0\x9f\x8e\xb5");      // a musical note
+    CHECK (name (R"(\ud83cx)") == "\xef\xbf\xbdx");              // half a pair
+    CHECK (name (R"(\ud83c\u0041)") == "\xef\xbf\xbd" "A");
+    CHECK (name (R"(\udfb5)") == "\xef\xbf\xbd");
 }

@@ -179,8 +179,13 @@ namespace dsp
 class InstrumentVoice : public juce::SynthesiserVoice
 {
 public:
-    // The synthesiser says which instrument the next note is, just before it starts.
-    void setNextInstrument (int id) noexcept { nextInstrument = id; }
+    // The synthesiser says which instrument the next note is, just before it starts,
+    // and gives it a number that varies its noise from one note to the next.
+    void setNextInstrument (int id, std::uint32_t noiseNumber) noexcept
+    {
+        nextInstrument = id;
+        noiseSeed = 0x9e3779b9u ^ (noiseNumber * 2654435761u);
+    }
     int getInstrument() const noexcept       { return instrument; }
 
     bool canPlaySound (juce::SynthesiserSound* sound) override
@@ -216,7 +221,7 @@ public:
         numModes = 0;
         for (auto& o : osc) o = {};
         for (auto& f : filters) f.reset();
-        noise.state = 0x9e3779b9u ^ (static_cast<std::uint32_t> (++noteCounter) * 2654435761u);
+        noise.state = noiseSeed;
         lfoPhase = 0.0;
         decay = 1.0;
         fm = 0.0;
@@ -985,7 +990,7 @@ private:
 
     juce::ADSR envelope, filterEnvelope;
     dsp::Noise noise;
-    static inline std::uint32_t noteCounter = 0;
+    std::uint32_t noiseSeed = 0x9e3779b9u;
 
     int nextInstrument = model::instruments::organ;
     int instrument = model::instruments::organ;
@@ -1026,6 +1031,20 @@ private:
 class InstrumentSynthesiser : public juce::Synthesiser
 {
 public:
+    // Notes are numbered per synthesiser, not globally: the same project always
+    // renders to the same audio, also while the app is playing. Each track starts
+    // from a different number so two tracks do not share the same noise.
+    void setFirstNoteNumber (std::uint32_t number) noexcept { noteCounter = number; }
+
+    // Swaps the list of sounds. The new list is built beforehand, so the lock the
+    // audio thread also takes is only held for the swap; `list` ends up with the old
+    // sounds, which the caller must keep until no voice uses them.
+    void swapSounds (juce::ReferenceCountedArray<juce::SynthesiserSound>& list)
+    {
+        const juce::ScopedLock sl (lock);
+        sounds.swapWith (list);
+    }
+
     void handleProgramChange (int channel, int program) override
     {
         if (channel == builtInChannel)
@@ -1056,7 +1075,7 @@ public:
             if (auto* voice = findFreeVoice (sound, channel, midiNote, isNoteStealingEnabled()))
             {
                 if (auto* v = dynamic_cast<InstrumentVoice*> (voice))
-                    v->setNextInstrument (currentProgram);
+                    v->setNextInstrument (currentProgram, ++noteCounter);
                 startVoice (voice, sound, channel, midiNote, velocity);
             }
         }
@@ -1082,8 +1101,48 @@ public:
                 }
     }
 
+protected:
+    // The voice to reuse when all of them are playing. It makes the same choice as
+    // juce::Synthesiser, whose version builds a list and so allocates and frees memory
+    // on the audio thread.
+    juce::SynthesiserVoice* findVoiceToSteal (juce::SynthesiserSound* sound, int, int midiNote) const override
+    {
+        // The lowest and highest held notes are protected; with a single one, only that one.
+        juce::SynthesiserVoice* low = nullptr;
+        juce::SynthesiserVoice* top = nullptr;
+        for (auto* voice : voices)
+        {
+            if (! voice->canPlaySound (sound) || voice->isPlayingButReleased())
+                continue;
+            const auto note = voice->getCurrentlyPlayingNote();
+            if (low == nullptr || note < low->getCurrentlyPlayingNote())  low = voice;
+            if (top == nullptr || note > top->getCurrentlyPlayingNote())  top = voice;
+        }
+        if (top == low)
+            top = nullptr;
+
+        // The oldest voice that meets a condition.
+        const auto oldest = [&] (auto&& condition)
+        {
+            juce::SynthesiserVoice* found = nullptr;
+            for (auto* voice : voices)
+                if (voice->canPlaySound (sound) && condition (*voice)
+                    && (found == nullptr || voice->wasStartedBefore (*found)))
+                    found = voice;
+            return found;
+        };
+        const auto isProtected = [&] (const juce::SynthesiserVoice& v) { return &v == low || &v == top; };
+
+        if (auto* v = oldest ([&] (auto& voice) { return voice.getCurrentlyPlayingNote() == midiNote; }))               return v;
+        if (auto* v = oldest ([&] (auto& voice) { return ! isProtected (voice) && voice.isPlayingButReleased(); }))      return v;
+        if (auto* v = oldest ([&] (auto& voice) { return ! isProtected (voice) && ! voice.isKeyDown(); }))               return v;
+        if (auto* v = oldest ([&] (auto& voice) { return ! isProtected (voice); }))                                      return v;
+        return top != nullptr ? top : low;
+    }
+
 private:
     int currentProgram = model::instruments::organ;
+    std::uint32_t noteCounter = 0;
 };
 
 } // namespace chimedes::audio

@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 
 #include <cmath>
+#include <tuple>
 
 #include "engine/Scheduler.h"
 #include "model/DemoProject.h"
@@ -62,6 +63,16 @@ public:
     bool perform() override { owner.setProject (after, afterActive); return true; }
     bool undo() override    { owner.setProject (before, beforeActive); return true; }
 
+    // Approximate memory in KB, so the history does not grow without limit.
+    int getSizeInUnits() override
+    {
+        std::size_t bytes = 0;
+        for (const auto* p : { &before, &after })
+            for (const auto& t : p->tracks)
+                bytes += sizeof (t) + t.nodes.size() * (sizeof (model::Node) + 32) + t.edges.size() * sizeof (model::Edge);
+        return 1 + static_cast<int> (bytes / 1024);
+    }
+
 private:
     MainComponent& owner;
     model::Project before, after;
@@ -107,7 +118,7 @@ MainComponent::MainComponent()
 
     bpmLabel.setJustificationType (juce::Justification::centred);
     bpmLabel.setColour (juce::Label::textColourId, theme::textSecondary);
-    bpmSlider.setRange (40.0, 240.0, 1.0);
+    bpmSlider.setRange (20.0, 400.0, 1.0);   // the same limits as the file and the engine
     bpmSlider.setValue (engine.getBpm(), juce::dontSendNotification);
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 44, 24);
     bpmSlider.onValueChange = [this]
@@ -655,6 +666,33 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress::homeKey)
+    {
+        engine.stop();
+        return true;
+    }
+
+    // Arrows: move the selected node by a twentieth of a beat, or a quarter with
+    // Shift. With Ctrl (Cmd on macOS), left and right select another node.
+    for (const auto& [code, dx, dy] : { std::tuple { juce::KeyPress::leftKey, -1, 0 }, std::tuple { juce::KeyPress::rightKey, 1, 0 },
+                                        std::tuple { juce::KeyPress::upKey, 0, -1 },   std::tuple { juce::KeyPress::downKey, 0, 1 } })
+    {
+        if (! key.isKeyCode (code))
+            continue;
+
+        if (key.getModifiers().isCommandDown())
+        {
+            if (dx != 0)
+                editorView().selectNeighbour (dx);
+        }
+        else
+        {
+            const auto distance = key.getModifiers().isShiftDown() ? 25.0 : 5.0;
+            editorView().nudgeSelection (dx * distance, dy * distance);
+        }
+        return true;
+    }
+
     if (key == juce::KeyPress ('z', command, 0))
     {
         undoManager.undo();
@@ -677,6 +715,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress ('s', command | juce::ModifierKeys::shiftModifier, 0)) { saveProjectAs(); return true; }
     if (key == juce::KeyPress ('o', command, 0))                                    { openProject();   return true; }
     if (key == juce::KeyPress ('n', command, 0))                                    { newProject();    return true; }
+    if (key == juce::KeyPress ('e', command, 0))                                    { showExportMenu(); return true; }
+    if (key == juce::KeyPress ('0', command, 0))                                    { frameEditor();   return true; }
 
     if (key == juce::KeyPress ('z', command | juce::ModifierKeys::shiftModifier, 0)
         || key == juce::KeyPress ('y', command, 0))
@@ -1151,12 +1191,26 @@ std::shared_ptr<const juce::AudioBuffer<float>> MainComponent::decodeSample (con
     }
 
     auto buffer = std::make_shared<juce::AudioBuffer<float>> (2, length);
-    reader->read (buffer.get(), 0, length, 0, true, true);
+    if (! reader->read (buffer.get(), 0, length, 0, true, true))
+    {
+        error = "The file could not be read to the end. It may be damaged.";
+        return nullptr;
+    }
     if (reader->numChannels == 1)
         buffer->copyFrom (1, 0, *buffer, 0, 0, length);
 
     sampleRate = reader->sampleRate;
     return buffer;
+}
+
+void MainComponent::forgetDecodedSamples()
+{
+    for (auto it = decodedSamples.begin(); it != decodedSamples.end();)
+    {
+        const bool used = std::any_of (project.samples.begin(), project.samples.end(),
+                                       [&] (const model::Sample& s) { return s.path == it->first; });
+        it = used ? std::next (it) : decodedSamples.erase (it);
+    }
 }
 
 void MainComponent::syncSamples()
@@ -1344,7 +1398,7 @@ juce::Rectangle<int> MainComponent::freeCanvasArea() const
                .withTrimmedTop (topBarY + topBarHeight + 8 - margin)
                .withTrimmedRight (inspectorShown ? inspectorWidth + 16 : 0)
                .withTrimmedLeft (230 + 16)
-               .withTrimmedBottom (barHeight + 16);
+               .withTrimmedBottom (barHeight + 16 + (statusBar.isVisible() ? 30 : 0));
 }
 
 void MainComponent::parentHierarchyChanged()
@@ -1409,6 +1463,8 @@ void MainComponent::newProject()
         empty.startNode = model::noNode;
         empty.endNode = model::noNode;
         empty.muted = false;
+        if (! model::instruments::isBuiltIn (empty.instrument))
+            empty.instrument = model::instruments::piano;   // samples belong to the project being closed
 
         model::Project fresh;
         fresh.tracks = { empty };
@@ -1416,6 +1472,7 @@ void MainComponent::newProject()
         undoManager.clearUndoHistory();
         currentFile = juce::File();
         setProject (fresh, 0);
+        forgetDecodedSamples();
         markSaved();
     });
 }
@@ -1477,8 +1534,10 @@ void MainComponent::openFile (const juce::File& file)
     }
 
     currentFile = file;
-    bpmSlider.setValue (loaded.project.bpm, juce::sendNotificationSync);
+    bpmSlider.setValue (loaded.project.bpm, juce::dontSendNotification);
+    engine.setBpm (loaded.project.bpm);   // not the slider's value, which has no decimals
     setProject (opened, 0);
+    forgetDecodedSamples();
     markSaved();
 
     graphView.zoomToFit (freeCanvasArea());

@@ -204,3 +204,23 @@ TEST ("sequencer: the same note on two instruments sounds separately")
     CHECK (offs == 0);  // they do not cut each other
     CHECK (seq.getNumActiveNotes() == 2);
 }
+
+TEST ("sequencer: a note that ended earlier in the block ends on its beat, not when it repeats")
+{
+    // C from 0 to 0.25 and again at 1, all inside one 2-beat block.
+    engine::Schedule s;
+    s.events = { note (0.0, 0.25, 60), note (1.0, 0.25, 60) };
+    s.cycleLengthBeats = 4.0;
+
+    engine::Sequencer seq;
+    seq.setSchedule (&s);
+    const auto msgs = play (seq, 0.0, 2.0, 2.0);
+
+    REQUIRE (msgs.size() == 4);
+    CHECK (msgs[0].on);
+    CHECK (! msgs[1].on);
+    CHECK_NEAR (msgs[1].beat, 0.25);
+    CHECK (msgs[2].on);
+    CHECK_NEAR (msgs[2].beat, 1.0);
+    CHECK_NEAR (msgs[3].beat, 1.25);
+}

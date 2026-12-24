@@ -29,7 +29,7 @@ juce::Result renderProjectToWav (const model::Project& project,
     engine.setBpm (project.bpm);
     engine.setSamples (samples);
 
-    for (std::size_t i = 0; i < project.tracks.size() && i < static_cast<std::size_t> (AudioEngine::maxTracks); ++i)
+    for (std::size_t i = 0; i < std::min (project.tracks.size(), model::maxTracks); ++i)
     {
         const auto& t = project.tracks[i];
         if (t.muted)
@@ -67,8 +67,10 @@ juce::Result renderProjectToWav (const model::Project& project,
     if (peak > 0.98f)
         rendered.applyGain (0.98f / peak);
 
-    output.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream (output.createOutputStream());
+    // Written to a temporary file and then moved into place: if the disk fills up, a
+    // file that was already there stays as it was.
+    juce::TemporaryFile temp (output);
+    std::unique_ptr<juce::OutputStream> stream (temp.getFile().createOutputStream());
     if (stream == nullptr)
         return juce::Result::fail ("Could not create the file.");
 
@@ -83,6 +85,10 @@ juce::Result renderProjectToWav (const model::Project& project,
 
     if (! writer->writeFromAudioSampleBuffer (rendered, 0, totalSamples))
         return juce::Result::fail ("Could not write the WAV (is the disk full?).");
+
+    writer.reset();   // finishes the header and closes the file
+    if (! temp.overwriteTargetFileWithTemporary())
+        return juce::Result::fail ("Could not replace " + output.getFullPathName() + ".");
 
     if (progress)
         progress (1.0);

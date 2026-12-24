@@ -151,4 +151,42 @@ if(CHIMEDES_BUILD_APP)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags
     )
+
+    # Tests of the audio engine (real-time rules, samples, WAV export). They need
+    # JUCE but no sound card or display.
+    if(CHIMEDES_BUILD_TESTS)
+        juce_add_console_app(ChimedesAudioTests PRODUCT_NAME "ChimedesAudioTests")
+
+        target_sources(ChimedesAudioTests PRIVATE
+            Tests/TestMain.cpp
+            Tests/audio/AudioTests.cpp
+            Tests/audio/AllocationCounter.cpp
+            Source/audio/AudioEngine.cpp
+            Source/audio/OfflineRender.cpp
+        )
+        target_include_directories(ChimedesAudioTests PRIVATE Tests)
+
+        target_compile_definitions(ChimedesAudioTests PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+        )
+
+        target_link_libraries(ChimedesAudioTests
+            PRIVATE
+                chimedes_core
+                juce::juce_audio_formats
+            PUBLIC
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_warning_flags
+        )
+
+        # Not with the sanitizers: they replace malloc themselves.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+            target_compile_definitions(ChimedesAudioTests PRIVATE CHIMEDES_COUNT_ALLOCATIONS=1)
+            target_link_options(ChimedesAudioTests PRIVATE
+                -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free)
+        endif()
+
+        add_test(NAME chimedes_audio_tests COMMAND ChimedesAudioTests)
+    endif()
 endif()

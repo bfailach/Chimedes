@@ -29,7 +29,7 @@ struct SampleSound : public juce::SynthesiserSound
 };
 
 // Voice that plays a transposed sample (linear interpolation) with a short envelope,
-// so it does not click when starting or releasing. It does not allocate.
+// so it does not click when starting or releasing. Its audio functions do not allocate.
 class SampleVoice : public juce::SynthesiserVoice
 {
 public:

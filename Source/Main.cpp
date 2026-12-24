@@ -58,7 +58,18 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (new chimedes::ui::MainComponent(), true);
             setResizable (true, true);
-            centreWithSize (getWidth(), getHeight());
+            setResizeLimits (minWidth, minHeight, 32768, 32768);
+
+            // On a small screen the window starts as large as fits.
+            auto width = getWidth(), height = getHeight();
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            {
+                width = std::max (minWidth, std::min (width, juce::roundToInt (display->userBounds.getWidth()) - 40));
+                height = std::max (minHeight, std::min (height, juce::roundToInt (display->userBounds.getHeight()) - 60));
+            }
+            centreWithSize (width, height);
+            if (auto* content = dynamic_cast<chimedes::ui::MainComponent*> (getContentComponent()))
+                content->frameEditor();   // the opening graph, at the final size
             setVisible (true);
             chimedes::ui::applyDarkTitleBar (*this);  // after setVisible: needs the native window
 
@@ -77,6 +88,10 @@ private:
         }
 
     private:
+        // Below this the floating panels would cover each other.
+        static constexpr int minWidth = 1000;
+        static constexpr int minHeight = 640;
+
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
     };
 

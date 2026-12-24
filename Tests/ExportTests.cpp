@@ -1,5 +1,6 @@
 #include "TestFramework.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -27,6 +28,9 @@ namespace
         std::map<int, int> programs;   // channel → program
         bool balanced = true;          // every note-on with its note-off
         std::uint32_t lastTick = 0;
+
+        struct Event { std::uint32_t tick; int track, kind, channel, value; };
+        std::vector<Event> events;     // program changes and note-ons, track by track
     };
 
     ParsedMidi parse (const std::vector<std::uint8_t>& b)
@@ -67,12 +71,12 @@ namespace
                 }
 
                 const auto kind = status & 0xf0, channel = status & 0x0f;
-                if (kind == 0xc0) { m.programs[channel] = b[pos++]; continue; }
+                if (kind == 0xc0) { m.events.push_back ({ tick, t, kind, channel, b[pos] }); m.programs[channel] = b[pos++]; continue; }
 
                 const auto pitch = b[pos++];
                 pos++;   // velocity
                 m.channels.insert (channel);
-                if (kind == 0x90) { ++m.noteOns; ++open[{ channel, pitch }]; }
+                if (kind == 0x90) { m.events.push_back ({ tick, t, kind, channel, pitch }); ++m.noteOns; ++open[{ channel, pitch }]; }
                 if (kind == 0x80) { ++m.noteOffs; if (--open[{ channel, pitch }] < 0) m.balanced = false; }
             }
 
@@ -177,6 +181,21 @@ TEST ("midi: more than 15 instruments share channels again, still never channel 
     const auto m = parse (engine::exportMidi (p, engine::exportLengthBeats (p, 1, 1000.0)));
     CHECK (m.balanced);
     CHECK (m.channels.count (9) == 0);
+
+    // As a synthesiser would receive it: every track at once, in order. Each note must
+    // sound with its own track's program, also on the shared channels.
+    auto events = m.events;
+    std::stable_sort (events.begin(), events.end(), [] (const auto& a, const auto& b) { return a.tick < b.tick; });
+    std::map<int, int> program;
+    int wrong = 0;
+    for (const auto& e : events)
+    {
+        if (e.kind == 0xc0)
+            program[e.channel] = e.value;
+        else if (program[e.channel] != model::instruments::gmProgram (p.tracks[static_cast<std::size_t> (e.track - 1)].instrument))
+            ++wrong;
+    }
+    CHECK (wrong == 0);
 }
 
 TEST ("instruments: the catalogue is consistent")
