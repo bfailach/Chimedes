@@ -22,7 +22,7 @@ Windows may show a SmartScreen warning because the executable is not code-signed
 
 - **Hide the right panel**: press **Tab**, or the new panel button in the top bar, to slide the track, instrument and node panel away and give the canvas the whole width. Press it again to bring it back.
 - **Keyboard**: arrows move the selected node, Ctrl+Left and Ctrl+Right select another, Home stops, Ctrl+E exports and Ctrl+0 fits the graph.
-- Tests of the audio engine, and [a guide](docs/audio-engine.md) to how it works.
+- Tests of the audio engine, and [a guide](https://github.com/bfailach/Chimedes/blob/main/docs/audio-engine.md) to how it works.
 
 ### Changed
 
