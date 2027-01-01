@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "model/NoteNames.h"
+#include "model/Scales.h"
 #include "ui/Theme.h"
 
 namespace chimedes::ui
@@ -86,6 +87,39 @@ void PianoPicker::setPitches (const std::vector<int>& newPitches)
     repaint();
 }
 
+void PianoPicker::setKeyLock (const model::KeyLock& newKey)
+{
+    if (newKey == keyLock)
+        return;
+
+    releaseAllKeys();
+    discardPending();   // it may not be in the new key
+    keyLock = newKey;
+    repaint();
+}
+
+void PianoPicker::midiNote (int pitch, bool isDown)
+{
+    if (! isDown)
+    {
+        midiPitches.erase (pitch);
+        repaint();
+        return;
+    }
+
+    const bool asChord = ! midiPitches.empty();
+    midiPitches.insert (pitch);
+
+    if (heldKeyCodes.empty() && (pitch < lowestPitch() || pitch >= lowestPitch() + 24))
+        setBaseOctave (pitch / 12 - 1);
+
+    auto next = asChord ? pending : std::vector<int>();
+    if (std::find (next.begin(), next.end(), pitch) == next.end())
+        next.push_back (pitch);
+    setPending (std::move (next));
+    repaint();
+}
+
 void PianoPicker::setBaseOctave (int octave)
 {
     baseOctave = std::clamp (octave, minOctave, maxOctave);
@@ -153,10 +187,11 @@ void PianoPicker::mouseDown (const juce::MouseEvent& e)
             break;
         }
 
-    const auto pitch = pitchAt (e.position);
+    auto pitch = pitchAt (e.position);
     if (pitch < 0)
         return;
 
+    pitch = model::snapToKey (keyLock, pitch);
     mousePitch = pitch;
     playKey (pitch, false, e.mods.isShiftDown());
 }
@@ -252,6 +287,7 @@ void PianoPicker::releaseAllKeys()
 
     soundingPitches.clear();
     heldKeyCodes.clear();
+    midiPitches.clear();
     mousePitch = -1;
 }
 
@@ -301,9 +337,14 @@ bool PianoPicker::handleKeyStateChange()
         const auto lower = static_cast<int> (keyLayout[i]);
         const bool down = juce::KeyPress::isKeyCurrentlyDown (lower);
         const bool wasDown = heldKeyCodes.count (lower) > 0;
-        const auto pitch = lowestPitch() + i;
+        const auto pitch = model::snapToKey (keyLock, lowestPitch() + i);
 
-        if (down && ! wasDown && ! hasCommandModifier (mods))
+        if (! down)
+            shortcutKeyCodes.erase (lower);
+        else if (! wasDown && hasCommandModifier (mods))
+            shortcutKeyCodes.insert (lower);
+
+        if (down && ! wasDown && shortcutKeyCodes.count (lower) == 0)
         {
             // Another letter is already held: this one joins the chord.
             const bool asChord = ! heldKeyCodes.empty();
@@ -344,11 +385,13 @@ void PianoPicker::paint (juce::Graphics& g)
             auto colour = isBlack (p) ? blackKey : (p == hovered ? whiteKeyHover : whiteKey);
             if (isSelected (p))
                 colour = theme::pitchColour (p);   // the key takes its note's colour
+            else if (! model::isInKey (keyLock, p))
+                colour = colour.interpolatedWith (theme::panel, 0.65f);   // outside the locked key
             if (! playable)
                 colour = theme::control;
 
             // Key sounding: a little lighter.
-            if (soundingPitches.count (p) > 0)
+            if (soundingPitches.count (p) > 0 || midiPitches.count (p) > 0)
                 colour = colour.interpolatedWith (juce::Colours::white, 0.35f);
 
             g.setColour (colour);

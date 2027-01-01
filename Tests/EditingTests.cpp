@@ -134,3 +134,96 @@ TEST ("notes: from number to name and back")
     for (int p = 0; p <= 127; ++p)
         CHECK (model::parsePitch (model::pitchName (p)) == p);
 }
+
+// ---------------------------------------------------------------------------
+// Copy and paste
+// ---------------------------------------------------------------------------
+
+TEST ("paste: the nodes and the edges between them, moved, with new ids")
+{
+    model::Track t;
+    const auto a = model::addNode (t, 0, 0, { 60, 64 }, 0.5);
+    const auto b = model::addNode (t, 100, 50);
+    const auto c = model::addNode (t, 200, 0);
+    model::addEdge (t, a, b);
+    model::addEdge (t, b, c);
+
+    const auto clip = model::copyNodes (t, { a, b, 99 });   // 99 does not exist
+    CHECK (clip.nodes.size() == 2);
+    CHECK (clip.edges.size() == 1);   // the one to c stays out
+
+    const auto before = t;
+    const auto created = model::pasteNodes (t, clip, 300, 20);
+    REQUIRE (created.size() == 2);
+    REQUIRE (t.nodes.size() == 5 && t.edges.size() == 3);
+
+    const auto* copyOfA = t.findNode (created[0]);
+    REQUIRE (copyOfA != nullptr);
+    CHECK_NEAR (copyOfA->x, 300);
+    CHECK_NEAR (copyOfA->y, 20);
+    CHECK_NEAR (copyOfA->durationBeats, 0.5);
+    CHECK ((copyOfA->pitches == std::vector<int> { 60, 64 }));
+    CHECK (t.edges.back().from == created[0] && t.edges.back().to == created[1]);
+
+    // What was there does not change.
+    CHECK (std::equal (before.nodes.begin(), before.nodes.end(), t.nodes.begin()));
+    CHECK (t.startNode == a && t.endNode == b);
+}
+
+TEST ("paste: never before beat 0 nor exactly on top of another node, and the shape is kept")
+{
+    model::Track t;
+    const auto a = model::addNode (t, 50, 0);
+    const auto b = model::addNode (t, 150, 30);
+    const auto clip = model::copyNodes (t, { a, b });
+
+    const auto early = model::pasteNodes (t, clip, -400, 200);
+    CHECK_NEAR (t.findNode (early[0])->x, 0);
+    CHECK_NEAR (t.findNode (early[1])->x, 100);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto copy = model::pasteNodes (t, clip, 0, 0);
+        CHECK_NEAR (t.findNode (copy[1])->x - t.findNode (copy[0])->x, 100);
+    }
+    for (std::size_t i = 0; i < t.nodes.size(); ++i)
+        for (std::size_t j = i + 1; j < t.nodes.size(); ++j)
+            CHECK (t.nodes[i].x != t.nodes[j].x || t.nodes[i].y != t.nodes[j].y);
+}
+
+TEST ("paste: an empty track gets a start and an end")
+{
+    model::Track t;
+    const auto a = model::addNode (t, 300, 0);
+    const auto b = model::addNode (t, 100, 0);
+    const auto c = model::addNode (t, 200, 0);
+    model::addEdge (t, a, b);
+
+    model::Track whole;   // with the original ones
+    const auto all = model::pasteNodes (whole, model::copyNodes (t, { a, b, c }), 0, 0);
+    CHECK (whole.startNode == all[0] && whole.endNode == all[1]);
+
+    t.startNode = t.endNode = c;
+    model::Track part;    // without them: from left to right
+    const auto some = model::pasteNodes (part, model::copyNodes (t, { a, b }), 0, 0);
+    CHECK (part.startNode == some[1] && part.endNode == some[0]);
+
+    model::Track single;
+    model::pasteNodes (single, model::copyNodes (t, { a }), 0, 0);
+    CHECK (single.startNode != model::noNode && single.endNode == model::noNode);
+
+    CHECK (model::pasteNodes (single, {}, 0, 0).empty());
+}
+
+TEST ("paste: from a directed graph to an undirected one, one edge per pair")
+{
+    model::Track directed, undirected;
+    undirected.directed = false;
+    const auto a = model::addNode (directed, 0, 0);
+    const auto b = model::addNode (directed, 100, 0);
+    model::addEdge (directed, a, b);
+    model::addEdge (directed, b, a);
+
+    model::pasteNodes (undirected, model::copyNodes (directed, { a, b }), 0, 0);
+    CHECK (undirected.edges.size() == 1);
+}

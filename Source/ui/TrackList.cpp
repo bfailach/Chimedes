@@ -3,64 +3,12 @@
 #include "model/Instruments.h"
 #include "ui/Text.h"
 #include "ui/Theme.h"
+#include "ui/TrackButtons.h"
 
 namespace chimedes::ui
 {
 
-// Speaker: with waves when it sounds; crossed out when the track is muted.
-class TrackList::MuteButton : public juce::Button
-{
-public:
-    MuteButton() : juce::Button ("Mute")
-    {
-        setClickingTogglesState (false);
-    }
-
-    void paintButton (juce::Graphics& g, bool isMouseOver, bool isDown) override
-    {
-        const auto bounds = getLocalBounds().toFloat();
-        if (isMouseOver || isDown)
-        {
-            g.setColour (isDown ? theme::controlPressed : theme::controlHover);
-            g.fillRoundedRectangle (bounds.reduced (2.0f), theme::controlRadius);
-        }
-
-        const bool muted = getToggleState();
-        const auto box = juce::Rectangle<float> (16.0f, 16.0f).withCentre (bounds.getCentre());
-        const auto x = box.getX();
-        const auto y = box.getY();
-
-        juce::Path speaker;
-        speaker.startNewSubPath (x + 1.5f, y + 6.0f);
-        speaker.lineTo (x + 4.5f, y + 6.0f);
-        speaker.lineTo (x + 8.5f, y + 2.5f);
-        speaker.lineTo (x + 8.5f, y + 13.5f);
-        speaker.lineTo (x + 4.5f, y + 10.0f);
-        speaker.lineTo (x + 1.5f, y + 10.0f);
-        speaker.closeSubPath();
-
-        juce::Path extra;
-        if (muted)
-        {
-            extra.startNewSubPath (x + 11.0f, y + 5.5f);
-            extra.lineTo (x + 15.5f, y + 10.5f);
-            extra.startNewSubPath (x + 15.5f, y + 5.5f);
-            extra.lineTo (x + 11.0f, y + 10.5f);
-        }
-        else
-        {
-            extra.addCentredArc (x + 9.0f, y + 8.0f, 3.5f, 3.5f, 0.0f, 0.6f, 2.55f, true);
-            extra.addCentredArc (x + 9.0f, y + 8.0f, 6.5f, 6.5f, 0.0f, 0.6f, 2.55f, true);
-        }
-
-        const juce::PathStrokeType stroke (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-        g.setColour (muted ? theme::textDisabled : theme::textSecondary);
-        g.strokePath (speaker, stroke);
-        g.strokePath (extra, stroke);
-    }
-};
-
-// One row: track name, instrument and mute button.
+// One row: track name, instrument, solo and mute buttons.
 class TrackList::Row : public juce::Component
 {
 public:
@@ -89,12 +37,20 @@ public:
                 owner.onToggleMute (index);
         };
 
+        solo.onClick = [this]
+        {
+            if (owner.onToggleSolo)
+                owner.onToggleSolo (index);
+        };
+        solo.setTooltip ("Solo: only the soloed tracks play");
+
         addAndMakeVisible (name);
         addAndMakeVisible (detail);
+        addAndMakeVisible (solo);
         addAndMakeVisible (mute);
     }
 
-    void update (std::size_t newIndex, const model::Track& track, const juce::String& instrumentName, bool isActive)
+    void update (std::size_t newIndex, const model::Track& track, const juce::String& instrumentName, bool isActive, bool isAudible)
     {
         index = newIndex;
         active = isActive;
@@ -102,13 +58,14 @@ public:
         const auto title = track.name.empty() ? "Track " + juce::String (static_cast<int> (index) + 1)
                                               : juce::String::fromUTF8 (track.name.c_str());
         name.setText (title, juce::dontSendNotification);
-        name.setColour (juce::Label::textColourId, track.muted ? theme::textDisabled
+        name.setColour (juce::Label::textColourId, ! isAudible ? theme::textDisabled
                                                    : isActive  ? theme::textPrimary
                                                                : theme::textSecondary);
 
         // The track's instrument, so tracks can be told apart at a glance.
         detail.setText (instrumentName, juce::dontSendNotification);
 
+        solo.setToggleState (track.soloed, juce::dontSendNotification);
         mute.setToggleState (track.muted, juce::dontSendNotification);
         mute.setTooltip (track.muted ? "Unmute" : "Mute");
         repaint();
@@ -135,7 +92,8 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().withTrimmedLeft (18);
-        mute.setBounds (area.removeFromRight (30));
+        mute.setBounds (area.removeFromRight (28));
+        solo.setBounds (area.removeFromRight (24));
         detail.setBounds (area.removeFromRight (76));
         name.setBounds (area);
     }
@@ -162,6 +120,7 @@ private:
     std::size_t index = 0;
     bool active = false;
     juce::Label name, detail;
+    SoloButton solo;
     MuteButton mute;
 };
 
@@ -197,7 +156,7 @@ void TrackList::refresh (const model::Project& project, std::size_t activeIndex)
     for (std::size_t i = 0; i < rows.size(); ++i)
         rows[i]->update (i, project.tracks[i],
                          juce::String::fromUTF8 (model::instrumentDisplayName (project, project.tracks[i].instrument).c_str()),
-                         i == activeIndex);
+                         i == activeIndex, model::isAudible (project, project.tracks[i]));
 
     addButton.setEnabled (project.tracks.size() < maxTracks);
     addButton.setTooltip (project.tracks.size() < maxTracks ? "New track"

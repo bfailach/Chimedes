@@ -25,6 +25,8 @@ juce::Result renderProjectToWav (const model::Project& project,
 
     // Separate engine: the app's keeps playing (or not) without noticing.
     AudioEngine engine;
+    for (std::size_t i = 0; i < std::min (project.tracks.size(), model::maxTracks); ++i)
+        engine.setTrackMix (static_cast<int> (i), project.tracks[i].volumeDb, project.tracks[i].pan);   // before preparing: no glide
     engine.prepareToPlay (blockSize, settings.sampleRate);
     engine.setBpm (project.bpm);
     engine.setSamples (samples);
@@ -32,10 +34,10 @@ juce::Result renderProjectToWav (const model::Project& project,
     for (std::size_t i = 0; i < std::min (project.tracks.size(), model::maxTracks); ++i)
     {
         const auto& t = project.tracks[i];
-        if (t.muted)
+        if (! model::isAudible (project, t))
             continue;
 
-        if (const auto result = engine::buildSchedule (t); result.ok())
+        if (const auto result = engine::buildSchedule (t, project.key); result.ok())
             engine.publishSchedule (static_cast<int> (i), std::make_shared<const engine::Schedule> (*result.schedule));
     }
 

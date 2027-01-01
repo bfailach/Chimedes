@@ -49,12 +49,15 @@ Everything can be randomized, from the shape of the graph to the notes, the rhyt
 <details>
 <summary><strong>Feature details</strong></summary>
 
-- **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end, with undo and redo for every change to the graph and the tracks (not the tempo).
+- **Graph editor**: double-click to add a note, drag to connect, right-click to set the start and end, copy and paste of nodes and whole subgraphs, and undo and redo for every change to the graph and the tracks (not the tempo).
 - **Two ways to play**: *timeline* mode, or *algorithm* mode with BFS, DFS, Dijkstra and Prim trees walked by BFS or DFS, with siblings in sequence or together.
 - **Notes and chords** from an on-screen keyboard or straight from your computer keyboard.
 - **22 synthesized instruments** (piano, electric piano, organ, bells, marimba, harp, strings, choir, pads, basses and more), plus **your own samples** (WAV, AIFF, FLAC, OGG).
 - **Up to 16 tracks** playing at once, each with its own cycle length, for natural polyrhythms.
-- **Randomize** the graph, notes, rhythm, instruments or algorithm, one track or all of them, in one undoable step.
+- **Mixer** with volume, pan, mute and solo per track.
+- **Scale and key lock**: 13 scales in any key, without changing the notes of your nodes.
+- **MIDI out and in**: play synths and other apps, one channel per track, and use a MIDI keyboard.
+- **Randomize** the graph, notes, rhythm, instruments, algorithm or key, one track or all of them, in one undoable step.
 - **Projects** as readable `.chimedes` JSON files.
 - **Export** to WAV (48 kHz, 24-bit) or MIDI, to keep working in your DAW.
 - **Starlight theme**: a star atlas where each note flashes in its own colour as it plays. Press **Tab** to hide the right panel and give the canvas the whole window.
@@ -89,13 +92,18 @@ The [user guide](docs/user-guide.md) covers every action, instrument and option.
 | Space | Play / pause |
 | Double-click | New node |
 | Delete, Backspace | Delete selection |
-| Arrows | Move the selected node 0.05 beats (0.25 with Shift) |
+| Shift+click, Shift+drag | Select several nodes |
+| Ctrl+A | Select every node |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste nodes |
+| Ctrl+D | Duplicate the selected nodes |
+| Arrows | Move the selected nodes 0.05 beats (0.25 with Shift) |
 | Ctrl+Left, Ctrl+Right | Select the previous or next node |
 | Home | Stop and go back to the start |
 | A W S E D F T G Y H U J K O L P | Play notes (several at once for a chord) |
 | Z / X | Octave down / up |
 | Enter / Esc | Save / discard the proposed note |
 | R | Randomize |
+| M | Hide or show the mixer |
 | Tab | Hide or show the right panel |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+N, Ctrl+O, Ctrl+S | New, open, save |
@@ -181,7 +189,7 @@ JUCE/         Git submodule (JUCE 9.0.4)
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/roadmap-light.svg">
-    <img src="docs/images/roadmap-dark.svg" alt="Roadmap drawn as a graph: what shipped in v0.1, then what comes next, then, later, up to version 1.0" width="100%">
+    <img src="docs/images/roadmap-dark.svg" alt="Roadmap drawn as a graph: what shipped in v0.1, then the next release, then, later, up to version 1.0" width="100%">
   </picture>
 </p>
 
@@ -190,12 +198,14 @@ The roadmap is a graph too: each row is a theme, read from left to right, and ev
 <details>
 <summary><strong>Roadmap as a list</strong></summary>
 
-| Theme | Shipped | Next | Then | Later |
+| Theme | Shipped | Next release | Then | Later |
 | --- | --- | --- | --- | --- |
-| Editing | ✅ Graph editor, timeline and algorithm modes | Copy and paste nodes and subgraphs | Scenes and song mode | Live recording |
-| Sound | ✅ 22 instruments and your own samples | Mixer: volume, pan, solo | Drum and percussion kit | Effects per track |
-| Generative | ✅ Randomize everything | Scale and key lock | Probability: weighted edges, random walks | Groove: swing, humanize, Euclidean rhythms |
-| Connect | ✅ WAV and MIDI export | MIDI out and in | Clock sync (MIDI clock, Ableton Link) | Host VST3 instruments |
+| Editing | ✅ Graph editor, timeline and algorithm modes | ✅ Copy and paste nodes and subgraphs | Scenes and song mode | Live recording |
+| Sound | ✅ 22 instruments and your own samples | ✅ Mixer: volume, pan, solo | Drum and percussion kit | Effects per track |
+| Generative | ✅ Randomize everything | ✅ Scale and key lock | Probability: weighted edges, random walks | Groove: swing, humanize, Euclidean rhythms |
+| Connect | ✅ WAV and MIDI export | ✅ MIDI out and in | Clock sync (MIDI clock, Ableton Link) | Host VST3 instruments |
+
+The next release is already built on `main`; it only has to be published.
 
 **1.0**: Windows, macOS and Linux builds, with a code-signed Windows executable.
 

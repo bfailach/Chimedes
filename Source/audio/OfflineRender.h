@@ -20,7 +20,7 @@ struct OfflineRenderSettings
 
 // Renders the project to a WAV with the same engine that plays live (in a
 // separate instance, without a sound card and faster than real time).
-// Unmuted tracks play for `lengthBeats` beats at the project's BPM; after that,
+// The tracks that sound (see model::isAudible) play, with their volume and pan, for `lengthBeats` beats at the project's BPM; after that,
 // notes end with their tail. If the result goes over 0 dB, the whole thing is
 // turned down so it does not clip.
 //

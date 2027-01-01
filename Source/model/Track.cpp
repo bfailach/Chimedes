@@ -24,4 +24,15 @@ double Track::edgeLength (const Edge& edge) const noexcept
     return std::hypot (b->x - a->x, b->y - a->y);
 }
 
+bool isAudible (const Project& project, const Track& track) noexcept
+{
+    const auto anySolo = std::any_of (project.tracks.begin(), project.tracks.end(), [] (const Track& t) { return t.soloed; });
+    return ! track.muted && (track.soloed || ! anySolo);
+}
+
+double volumeGain (double volumeDb) noexcept
+{
+    return volumeDb <= minVolumeDb ? 0.0 : std::pow (10.0, std::min (volumeDb, maxVolumeDb) / 20.0);
+}
+
 } // namespace chimedes::model

@@ -5,6 +5,7 @@
 #include <tuple>
 
 #include "model/NoteNames.h"
+#include "model/Scales.h"
 #include "model/TrackEditing.h"
 #include "model/Units.h"
 #include "ui/Text.h"
@@ -24,7 +25,7 @@ namespace
     // Inner fraction of the radius that moves the node; the outer ring connects.
     constexpr float moveAreaFraction = 0.55f;
 
-    enum MenuItem { setStart = 1, setEnd, deleteNode };
+    enum MenuItem { setStart = 1, setEnd, deleteNode, cutNodes, copyNodes, duplicateNodes, pasteHere, selectEverything };
 
     // Animation timings, in milliseconds.
     constexpr double flashMs = 1600.0;      // from the vivid colour to the trail's pastel
@@ -100,6 +101,15 @@ void GraphView::setTracks (std::vector<TrackView> tracks, std::size_t activeInde
     layers = std::move (next);
     active = layers.empty() ? 0 : std::min (activeIndex, layers.size() - 1);
     track = layers.empty() ? nullptr : layers[active].track;
+    repaint();
+}
+
+void GraphView::setKeyLock (const model::KeyLock& newKey)
+{
+    if (newKey == key)
+        return;
+
+    key = newKey;
     repaint();
 }
 
@@ -214,10 +224,25 @@ bool GraphView::isAnimating (double now) const noexcept
     });
 }
 
+std::vector<model::NodeId> GraphView::getSelectedNodes() const
+{
+    std::vector<model::NodeId> existing;
+    if (track != nullptr)
+        for (const auto id : selectedNodes)
+            if (track->findNode (id) != nullptr)
+                existing.push_back (id);
+    return existing;
+}
+
 model::NodeId GraphView::getSelectedNode() const noexcept
 {
-    // After an undo, the selected node may no longer exist.
-    return track != nullptr && track->findNode (selectedNode) != nullptr ? selectedNode : model::noNode;
+    const auto existing = getSelectedNodes();
+    return existing.size() == 1 ? existing.front() : model::noNode;
+}
+
+bool GraphView::isSelected (model::NodeId node) const noexcept
+{
+    return std::find (selectedNodes.begin(), selectedNodes.end(), node) != selectedNodes.end();
 }
 
 void GraphView::selectNode (model::NodeId node)
@@ -225,20 +250,34 @@ void GraphView::selectNode (model::NodeId node)
     setSelection (node, 0);
 }
 
+void GraphView::selectAll()
+{
+    std::vector<model::NodeId> all;
+    if (track != nullptr)
+        for (const auto& n : track->nodes)
+            all.push_back (n.id);
+    setSelection (std::move (all));
+}
+
 void GraphView::setSelection (model::NodeId node, model::EdgeId edgeId)
 {
-    const bool changed = node != selectedNode || edgeId != selectedEdge;
-    selectedNode = node;
+    setSelection (node != model::noNode ? std::vector { node } : std::vector<model::NodeId>(), edgeId);
+}
+
+void GraphView::setSelection (std::vector<model::NodeId> nodes, model::EdgeId edgeId)
+{
+    const bool changed = nodes != selectedNodes || edgeId != selectedEdge;
+    selectedNodes = std::move (nodes);
     selectedEdge = edgeId;
 
-    if (const auto* n = track != nullptr ? track->findNode (node) : nullptr)
+    if (const auto* n = track != nullptr ? track->findNode (getSelectedNode()) : nullptr)
     {
         lastPitches = n->pitches;
         lastDuration = n->durationBeats;
     }
 
     if (changed && onSelectionChanged)
-        onSelectionChanged (node);
+        onSelectionChanged();
 
     repaint();
 }
@@ -278,9 +317,13 @@ void GraphView::deleteSelection()
     if (track == nullptr || ! callbacks.edit)
         return;
 
-    if (const auto node = getSelectedNode(); node != model::noNode)
+    if (const auto nodes = getSelectedNodes(); ! nodes.empty())
     {
-        callbacks.edit ([node] (model::Track& t) { model::removeNode (t, node); });
+        callbacks.edit ([nodes] (model::Track& t)
+        {
+            for (const auto node : nodes)
+                model::removeNode (t, node);
+        });
         setSelection (model::noNode, 0);
     }
     else if (selectedEdge != 0)
@@ -293,15 +336,51 @@ void GraphView::deleteSelection()
 
 void GraphView::nudgeSelection (double dx, double dy)
 {
-    const auto node = getSelectedNode();
-    if (track == nullptr || ! callbacks.edit || node == model::noNode)
+    const auto nodes = getSelectedNodes();
+    if (track == nullptr || ! callbacks.edit || nodes.empty())
         return;
+
+    // Together: none goes before beat 0, so they keep their distances.
+    for (const auto node : nodes)
+        dx = std::max (dx, -track->findNode (node)->x);
 
     callbacks.edit ([=] (model::Track& t)
     {
-        if (const auto* n = t.findNode (node))
-            model::moveNode (t, node, std::max (0.0, n->x + dx), n->y + dy);
+        for (const auto node : nodes)
+            if (const auto* n = t.findNode (node))
+                model::moveNode (t, node, n->x + dx, n->y + dy);
     });
+}
+
+void GraphView::paste (const model::GraphClip& clip, std::optional<juce::Point<double>> centre)
+{
+    if (track == nullptr || ! callbacks.edit || clip.empty())
+        return;
+
+    juce::Point<double> offset { 40.0, 40.0 };
+    if (centre.has_value())
+    {
+        auto minX = clip.nodes.front().x, maxX = minX;
+        auto minY = clip.nodes.front().y, maxY = minY;
+        for (const auto& n : clip.nodes)
+        {
+            minX = std::min (minX, n.x);  maxX = std::max (maxX, n.x);
+            minY = std::min (minY, n.y);  maxY = std::max (maxY, n.y);
+        }
+        offset = *centre - juce::Point<double> ((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+    }
+
+    std::vector<model::NodeId> created;
+    callbacks.edit ([&] (model::Track& t) { created = model::pasteNodes (t, clip, offset.x, offset.y); });
+    setSelection (std::move (created));
+}
+
+std::optional<juce::Point<double>> GraphView::mouseInModel() const
+{
+    const auto mouse = getMouseXYRelative();
+    if (! isMouseOver() || mouse.y < rulerHeight)
+        return std::nullopt;
+    return toModel (mouse.toFloat());
 }
 
 void GraphView::selectNeighbour (int direction)
@@ -436,11 +515,33 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
+        menuPosition = toModel (e.position);
         if (node != nullptr)
         {
-            setSelection (node->id, 0);
+            if (! isSelected (node->id))
+                setSelection (node->id, 0);
             showNodeMenu (node->id);
         }
+        else
+        {
+            showCanvasMenu();
+        }
+        return;
+    }
+
+    if (e.mods.isShiftDown() && ! e.mods.isMiddleButtonDown())
+    {
+        if (node == nullptr)
+        {
+            drag = Drag::Selecting;
+            dragStart = toModel (e.position);
+            return;
+        }
+
+        auto nodes = getSelectedNodes();
+        if (std::erase (nodes, node->id) == 0)
+            nodes.push_back (node->id);
+        setSelection (std::move (nodes));
         return;
     }
 
@@ -469,19 +570,26 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    setSelection (node->id, 0);
     dragNode = node->id;
 
     if (isOnRing (*node, e.position))
     {
+        setSelection (node->id, 0);
         drag = Drag::Connecting;
         hoverTarget = model::noNode;
     }
     else
     {
-        drag = Drag::MovingNode;
-        const auto m = toModel (e.position);
-        dragOffset = { node->x - m.x, node->y - m.y };
+        // One of several selected: they move together (see mouseUp for a plain click).
+        if (! isSelected (node->id))
+            setSelection (node->id, 0);
+
+        drag = Drag::MovingNodes;
+        dragStart = toModel (e.position);
+        dragPositions.clear();
+        for (const auto id : getSelectedNodes())
+            if (const auto* n = track->findNode (id))
+                dragPositions.push_back ({ id, { n->x, n->y } });
 
         if (callbacks.beginGesture)
             callbacks.beginGesture();
@@ -494,18 +602,24 @@ void GraphView::mouseDrag (const juce::MouseEvent& e)
 
     switch (drag)
     {
-        case Drag::MovingNode:
+        case Drag::MovingNodes:
         {
-            const auto m = toModel (e.position);
-            // x >= 0: nothing before beat 0 of the ruler.
-            const auto x = std::max (0.0, m.x + dragOffset.x);
-            const auto y = m.y + dragOffset.y;
-            const auto id = dragNode;
+            auto delta = toModel (e.position) - dragStart;
+            for (const auto& [id, position] : dragPositions)
+                delta.x = std::max (delta.x, -position.x);   // nothing before beat 0 of the ruler
 
             if (callbacks.updateGesture)
-                callbacks.updateGesture ([id, x, y] (model::Track& t) { model::moveNode (t, id, x, y); });
+                callbacks.updateGesture ([this, delta] (model::Track& t)
+                {
+                    for (const auto& [id, position] : dragPositions)
+                        model::moveNode (t, id, position.x + delta.x, position.y + delta.y);
+                });
             break;
         }
+
+        case Drag::Selecting:
+            repaint();
+            break;
 
         case Drag::Connecting:
         {
@@ -528,10 +642,26 @@ void GraphView::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void GraphView::mouseUp (const juce::MouseEvent&)
+void GraphView::mouseUp (const juce::MouseEvent& e)
 {
-    if (drag == Drag::MovingNode && callbacks.endGesture)
-        callbacks.endGesture();
+    if (drag == Drag::MovingNodes)
+    {
+        if (callbacks.endGesture)
+            callbacks.endGesture();
+        if (! e.mouseWasDraggedSinceMouseDown())
+            setSelection (dragNode, 0);   // a click on one of several leaves only that one
+    }
+
+    if (drag == Drag::Selecting && track != nullptr)
+    {
+        auto nodes = getSelectedNodes();
+        const auto area = selectionRectangle();
+        for (const auto& n : track->nodes)
+            if (area.contains (toScreen (n)) && std::find (nodes.begin(), nodes.end(), n.id) == nodes.end())
+                nodes.push_back (n.id);
+        drag = Drag::None;
+        setSelection (std::move (nodes));
+    }
 
     if (drag == Drag::Connecting && hoverTarget != model::noNode && callbacks.edit)
     {
@@ -578,11 +708,17 @@ void GraphView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 
 void GraphView::showNodeMenu (model::NodeId node)
 {
+    const bool several = getSelectedNodes().size() > 1;
+
     juce::PopupMenu menu;
     menu.addItem (setStart, "Mark as start", true, track->startNode == node);
     menu.addItem (setEnd, "Mark as end", true, track->endNode == node);
     menu.addSeparator();
-    menu.addItem (deleteNode, "Delete node");
+    menu.addItem (cutNodes, "Cut");
+    menu.addItem (copyNodes, "Copy");
+    menu.addItem (duplicateNodes, "Duplicate");
+    menu.addSeparator();
+    menu.addItem (deleteNode, several ? "Delete nodes" : "Delete node");
 
     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
                         [safeThis = juce::Component::SafePointer<GraphView> (this), node] (int result)
@@ -594,10 +730,43 @@ void GraphView::showNodeMenu (model::NodeId node)
         {
             case setStart:   safeThis->callbacks.edit ([node] (model::Track& t) { t.startNode = node; }); break;
             case setEnd:     safeThis->callbacks.edit ([node] (model::Track& t) { t.endNode = node; });   break;
-            case deleteNode: safeThis->selectNode (node); safeThis->deleteSelection();                   break;
+            case deleteNode: safeThis->deleteSelection();                                                break;
+            case cutNodes:   safeThis->runClipboardAction (ClipboardAction::Cut);                        break;
+            case copyNodes:  safeThis->runClipboardAction (ClipboardAction::Copy);                       break;
+            case duplicateNodes: safeThis->runClipboardAction (ClipboardAction::Duplicate);                  break;
             default: break;
         }
     });
+}
+
+void GraphView::showCanvasMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (pasteHere, "Paste here", canPaste && canPaste());
+    menu.addItem (selectEverything, "Select all", ! track->nodes.empty());
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                        [safeThis = juce::Component::SafePointer<GraphView> (this)] (int result)
+    {
+        if (safeThis == nullptr)
+            return;
+
+        if (result == pasteHere)
+            safeThis->runClipboardAction (ClipboardAction::Paste);
+        else if (result == selectEverything)
+            safeThis->selectAll();
+    });
+}
+
+void GraphView::runClipboardAction (ClipboardAction action)
+{
+    if (onClipboardAction)
+        onClipboardAction (action, menuPosition);
+}
+
+juce::Rectangle<float> GraphView::selectionRectangle() const
+{
+    return { toScreen (dragStart.x, dragStart.y), mousePosition };
 }
 
 // ---------------------------------------------------------------------------
@@ -670,6 +839,9 @@ void GraphView::paintLayer (juce::Graphics& g, const Layer& layer, bool isActive
     }
 
     paintNodes (g, layer, isActive, now);
+
+    if (isActive)
+        paintSelectionRectangle (g);
 }
 
 void GraphView::paintSky (juce::Graphics& g) const
@@ -919,15 +1091,27 @@ void GraphView::paintConnectionPreview (juce::Graphics& g) const
     g.drawDashedLine (juce::Line<float> (toScreen (*from), end), dashes, 2, 1.2f);
 }
 
+void GraphView::paintSelectionRectangle (juce::Graphics& g) const
+{
+    if (drag != Drag::Selecting)
+        return;
+
+    const auto area = selectionRectangle();
+    g.setColour (colours::accent.withAlpha (0.06f));
+    g.fillRect (area);
+    g.setColour (colours::accent.withAlpha (0.5f));
+    g.drawRect (area, 1.0f);
+}
+
 void GraphView::paintNodes (juce::Graphics& g, const Layer& layer, bool isActive, double now) const
 {
-    const auto selected = isActive ? getSelectedNode() : model::noNode;
     const auto trailFade = 1.0f - clamp01 ((now - layer.cycleStartMs) / trailFadeMs);
 
     for (const auto& node : layer.track->nodes)
     {
         const auto centre = toScreen (node);
         const auto radius = starRadius (node);
+        const bool selected = isActive && isSelected (node.id);
         const bool isStart = node.id == layer.track->startNode;
         const bool isEnd = node.id == layer.track->endNode;
         const bool hasStatusRing = (isActive && isUnreachable (layer, node.id)) || isStart || isEnd;
@@ -1001,7 +1185,7 @@ void GraphView::paintNodes (juce::Graphics& g, const Layer& layer, bool isActive
         }
 
         // Selection or connection target: starlight-white outline outside everything.
-        if (node.id == selected || (isActive && node.id == hoverTarget))
+        if (selected || (isActive && node.id == hoverTarget))
         {
             const auto r = radius + (hasStatusRing ? 10.0f : 6.0f);
             g.setColour (colours::accent);
@@ -1011,7 +1195,7 @@ void GraphView::paintNodes (juce::Graphics& g, const Layer& layer, bool isActive
         // Note names at the top right: faint, brighter when selected or hovered,
         // and in the note's colour while it flashes.
         auto labelColour = colours::textDisabled.brighter (0.25f);
-        if ((isActive && node.id == hoverNode) || node.id == selected)
+        if ((isActive && node.id == hoverNode) || selected)
             labelColour = colours::textPrimary;
         if (lit)
             labelColour = mainColour (pitches).interpolatedWith (labelColour, clamp01 (age / 2200.0));
@@ -1019,7 +1203,7 @@ void GraphView::paintNodes (juce::Graphics& g, const Layer& layer, bool isActive
         g.setColour (labelColour);
         g.setFont (theme::sans (12.0f));
         const auto labelOrigin = centre.translated (radius + 7.0f, -radius - 18.0f);
-        g.drawText (juce::String (model::pitchNames (node.pitches)),
+        g.drawText (juce::String (model::pitchNames (model::snapToKey (key, node.pitches))),
                     juce::Rectangle<float> (labelOrigin.x, labelOrigin.y, 160.0f, 16.0f),
                     juce::Justification::centredLeft);
 

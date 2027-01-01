@@ -9,6 +9,7 @@
 
 #include "engine/Schedule.h"
 #include "model/Track.h"
+#include "model/TrackEditing.h"
 #include "ui/EditCallbacks.h"
 
 namespace chimedes::ui
@@ -28,7 +29,10 @@ namespace chimedes::ui
 //   drag the centre .............. move node
 //   drag the edge ................ connect to another node
 //   click a node or edge ......... select (Delete removes it)
-//   right-click .................. mark as start or end, delete
+//   Shift + click a node ......... add it to the selection, or take it out
+//   Shift + drag on empty space .. select the nodes inside the rectangle
+//   drag a selected node ......... move all the selected ones
+//   right-click .................. mark as start or end, cut, copy, paste, delete
 //   wheel ........................ zoom
 //   drag on empty space .......... pan (also with the middle button)
 class GraphView : public juce::Component
@@ -50,12 +54,21 @@ public:
 
     void setTracks (std::vector<TrackView> tracks, std::size_t activeIndex);
 
+    // With the key lock on, the labels show the notes that are played.
+    void setKeyLock (const model::KeyLock& newKey);
+
     // Global position in beats since playback started; each track converts it to
     // its own cycle. `bpm` allows interpolating to animate at 60 fps.
     void setPlayhead (double positionBeats, bool isPlaying, double bpm);
 
     EditCallbacks callbacks;
-    std::function<void (model::NodeId)> onSelectionChanged;
+    std::function<void()> onSelectionChanged;
+
+    // The clipboard is shared by every canvas, so the window keeps it. The position is
+    // where the menu was opened, in the model.
+    enum class ClipboardAction { Cut, Copy, Paste, Duplicate };
+    std::function<void (ClipboardAction, juce::Point<double> position)> onClipboardAction;
+    std::function<bool()> canPaste;
     std::function<void (std::size_t trackIndex)> onActivateTrack;   // click on another track
 
     // Sets zoom and scroll so the whole graph fits in `visibleArea`
@@ -65,11 +78,21 @@ public:
     // Rounds the bottom corners (for the canvas inside a floating track window).
     void setBottomCornerRadius (float radius);
 
+    // The selected node; noNode if there is none, or several.
     model::NodeId getSelectedNode() const noexcept;
+    std::vector<model::NodeId> getSelectedNodes() const;
     void selectNode (model::NodeId node);
+    void selectAll();
     void deleteSelection();
 
-    // For the keyboard: moves the selected node, and selects the next one (+1) or the
+    // Adds the clip and selects it: centred on `centre` (in the model) or, without it, a
+    // little away from where it was copied.
+    void paste (const model::GraphClip& clip, std::optional<juce::Point<double>> centre);
+
+    // Point of the model under the mouse, if it is over this canvas.
+    std::optional<juce::Point<double>> mouseInModel() const;
+
+    // For the keyboard: moves the selected nodes, and selects the next one (+1) or the
     // previous one (-1) from left to right.
     void nudgeSelection (double dx, double dy);
     void selectNeighbour (int direction);
@@ -85,7 +108,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
 private:
-    enum class Drag { None, MovingNode, Connecting, Panning };
+    enum class Drag { None, MovingNodes, Connecting, Panning, Selecting };
 
     // Coordinates: the model uses pixels at 100 % zoom; the screen applies zoom
     // and scroll. `viewOrigin` is the model point at the top-left corner of the
@@ -99,7 +122,12 @@ private:
     model::EdgeId edgeAt (juce::Point<float> screen) const noexcept;
 
     void showNodeMenu (model::NodeId node);
+    void showCanvasMenu();
+    void runClipboardAction (ClipboardAction action);
+    void setSelection (std::vector<model::NodeId> nodes, model::EdgeId edge = 0);
     void setSelection (model::NodeId node, model::EdgeId edge);
+    bool isSelected (model::NodeId node) const noexcept;
+    juce::Rectangle<float> selectionRectangle() const;
 
     // Animation state of a note that sounded.
     struct Onset
@@ -143,6 +171,7 @@ private:
     void paintNodes (juce::Graphics& g, const Layer& layer, bool isActive, double nowMs) const;
     void paintPlayhead (juce::Graphics& g) const;
     void paintConnectionPreview (juce::Graphics& g) const;
+    void paintSelectionRectangle (juce::Graphics& g) const;
     void paintEmptyHint (juce::Graphics& g) const;
 
     static bool isSounding (const Layer& layer, model::NodeId node) noexcept;
@@ -164,7 +193,9 @@ private:
     juce::Point<double> viewOrigin { -80.0, -60.0 };
     float zoom = 1.0f;
 
-    model::NodeId selectedNode = model::noNode;
+    model::KeyLock key;
+
+    std::vector<model::NodeId> selectedNodes;   // after an undo, some may no longer exist
     model::EdgeId selectedEdge = 0;
 
     // Notes and duration inherited by new nodes (those of the last selected one).
@@ -173,7 +204,9 @@ private:
 
     Drag drag = Drag::None;
     model::NodeId dragNode = model::noNode;
-    juce::Point<double> dragOffset;         // from the mouse to the node centre, in the model
+    juce::Point<double> dragStart;          // where the mouse went down, in the model
+    std::vector<std::pair<model::NodeId, juce::Point<double>>> dragPositions;   // of the moving nodes, at that moment
+    juce::Point<double> menuPosition;
     juce::Point<double> panStartOrigin;
     juce::Point<float> mousePosition;
     model::NodeId hoverTarget = model::noNode;

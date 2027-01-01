@@ -19,6 +19,10 @@ inline constexpr NodeId noNode = 0;
 // The audio engine has a fixed slot per track, so a project cannot have more.
 inline constexpr std::size_t maxTracks = 16;
 
+// Range of a track's volume. At the minimum the track is silent.
+inline constexpr double minVolumeDb = -60.0;
+inline constexpr double maxVolumeDb = 6.0;
+
 struct Node
 {
     NodeId id = noNode;
@@ -70,6 +74,11 @@ struct Track
     InstrumentId instrument = 17;   // see model/Instruments.h (17 = piano)
     bool muted = false;
 
+    // Mixer. Volume in decibels (minVolumeDb = silence); pan from -1 (left) to 1 (right).
+    double volumeDb = 0.0;
+    double pan = 0.0;
+    bool soloed = false;
+
     // Returns the node with that id, or nullptr if it does not exist.
     const Node* findNode (NodeId nodeId) const noexcept;
 
@@ -91,14 +100,39 @@ struct Sample
     bool operator== (const Sample&) const = default;
 };
 
+enum class Scale
+{
+    Major, NaturalMinor, HarmonicMinor, MelodicMinor, Dorian, Phrygian, Lydian, Mixolydian, Locrian,
+    MajorPentatonic, MinorPentatonic, Blues, WholeTone
+};
+
+// Scale and key lock: while it is on, every note plays as the closest one in the
+// key. Nodes keep the notes they were given, so turning it off brings them back.
+struct KeyLock
+{
+    bool enabled = false;
+    int root = 0;                   // 0 = C ... 11 = B
+    Scale scale = Scale::Major;
+
+    bool operator== (const KeyLock&) const = default;
+};
+
 struct Project
 {
     int formatVersion = 1;
     double bpm = 120.0;
+    KeyLock key;
     std::vector<Track> tracks;
     std::vector<Sample> samples;
 
     bool operator== (const Project&) const = default;
 };
+
+// Whether a track sounds: a muted one never does and, if any track is soloed, only
+// the soloed ones do.
+bool isAudible (const Project& project, const Track& track) noexcept;
+
+// Linear gain of a volume in decibels: 1 at 0 dB, 0 at minVolumeDb or below.
+double volumeGain (double volumeDb) noexcept;
 
 } // namespace chimedes::model

@@ -12,7 +12,9 @@ namespace chimedes::model
 //
 // {
 //   "format": "chimedes", "version": 1, "bpm": 120,
+//   "key": { "lock": true, "root": "D", "scale": "dorian" },
 //   "tracks": [ { "name": "", "directed": true, "mode": "timeline", ...,
+//                 "muted": false, "solo": false, "volume": -3, "pan": 0.25,   (dB, -1 to 1)
 //                 "start": 1, "end": 5,
 //                 "nodes": [ { "id": 1, "x": 0, "y": 0, "pitches": [60], ... } ],
 //                 "edges": [ { "id": 1, "from": 1, "to": 2 } ] } ]

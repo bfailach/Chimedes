@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <utility>
 #include <vector>
 
+#include "model/Scales.h"
 #include "model/Units.h"
 
 namespace chimedes::model
@@ -44,6 +46,15 @@ namespace
         std::mt19937 engine;
     };
 
+    // The scale and key of a graph: random or, with the lock on, the project's. The dice
+    // roll either way, so the same seed gives the same shape with and without the lock.
+    std::pair<std::vector<int>, int> pickKey (Dice& dice, const KeyLock& key)
+    {
+        const auto& scale = scales[static_cast<std::size_t> (dice.between (0, static_cast<int> (scales.size()) - 1))];
+        const auto root = dice.between (0, 11);
+        return key.enabled ? std::pair { scaleInfo (key.scale).semitones, key.root } : std::pair { scale, root };
+    }
+
     // MIDI note of scale degree `degree` (it can be negative or go past the octave).
     int pitchOf (const std::vector<int>& scale, int root, int degree)
     {
@@ -54,7 +65,7 @@ namespace
     }
 }
 
-void randomizeGraph (Track& track, std::uint32_t seed)
+void randomizeGraph (Track& track, std::uint32_t seed, const KeyLock& key)
 {
     Dice dice (seed);
 
@@ -70,8 +81,7 @@ void randomizeGraph (Track& track, std::uint32_t seed)
     const auto verticalSpread = dice.between (120.0, 420.0);   // closeness
     const auto clustering = dice.between (0.6, 1.7);           // < 1: bunched at the end; > 1: at the start
 
-    const auto& scale = scales[static_cast<std::size_t> (dice.between (0, static_cast<int> (scales.size()) - 1))];
-    const auto root = dice.between (0, 11);
+    const auto [scale, root] = pickKey (dice, key);
 
     // --- Rhythm: notes land on a grid of beats (or half beats) and the last one
     // ends exactly when the chosen length is over. So the cycle lasts a whole number
@@ -241,14 +251,13 @@ namespace
     }
 }
 
-void randomizeNotes (Track& track, std::uint32_t seed)
+void randomizeNotes (Track& track, std::uint32_t seed, const KeyLock& key)
 {
     if (track.nodes.empty())
         return;
 
     Dice dice (seed);
-    const auto& scale = scales[static_cast<std::size_t> (dice.between (0, static_cast<int> (scales.size()) - 1))];
-    const auto root = dice.between (0, 11);
+    const auto [scale, root] = pickKey (dice, key);
     const auto chordChance = dice.between (0.05, 0.3);
 
     std::vector<std::pair<NodeId, int>> degreeOf;
@@ -339,12 +348,21 @@ void randomizeAlgorithm (Track& track, std::uint32_t seed)
     track.quantizeBeats = dice.chance (0.75) ? steps[static_cast<std::size_t> (dice.between (1, 3))] : 0.0;   // almost always on the beat
 }
 
-void randomizeEverything (Track& track, std::uint32_t seed, const std::vector<InstrumentId>& available)
+void randomizeEverything (Track& track, std::uint32_t seed, const std::vector<InstrumentId>& available,
+                          const KeyLock& key)
 {
-    randomizeGraph (track, mix (seed, 1));
+    randomizeGraph (track, mix (seed, 1), key);
     randomizeRhythm (track, mix (seed, 2));
     randomizeInstruments (track, mix (seed, 3), available);
     randomizeAlgorithm (track, mix (seed, 4));
+}
+
+KeyLock randomKey (std::uint32_t seed)
+{
+    Dice dice (seed);
+    const auto& options = allScales();
+    const auto scale = options[static_cast<std::size_t> (dice.between (0, static_cast<int> (options.size()) - 1))].scale;
+    return { true, dice.between (0, 11), scale };
 }
 
 } // namespace chimedes::model

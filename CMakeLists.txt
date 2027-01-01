@@ -25,6 +25,7 @@ add_library(chimedes_core STATIC
     Source/model/TrackEditing.cpp
     Source/model/NoteNames.cpp
     Source/model/Randomizer.cpp
+    Source/model/Scales.cpp
     Source/model/ProjectFile.cpp
     Source/engine/Export.cpp
     Source/engine/Adjacency.cpp
@@ -56,6 +57,8 @@ if(CHIMEDES_BUILD_TESTS)
         Tests/SequencerTests.cpp
         Tests/EditingTests.cpp
         Tests/RandomizerTests.cpp
+        Tests/ScaleTests.cpp
+        Tests/MixerTests.cpp
     )
     target_link_libraries(chimedes_tests PRIVATE chimedes_core)
     target_include_directories(chimedes_tests PRIVATE Tests)
@@ -80,6 +83,7 @@ if(CHIMEDES_BUILD_APP)
     target_sources(Chimedes PRIVATE
         Source/Main.cpp
         Source/audio/AudioEngine.cpp
+        Source/audio/MidiOutSender.cpp
         Source/audio/OfflineRender.cpp
         Source/ui/ChimedesLookAndFeel.cpp
         Source/ui/Fonts.cpp
@@ -87,6 +91,8 @@ if(CHIMEDES_BUILD_APP)
         Source/ui/Inspector.cpp
         Source/ui/InstrumentList.cpp
         Source/ui/MainComponent.cpp
+        Source/ui/MidiSettings.cpp
+        Source/ui/MixerPanel.cpp
         Source/ui/PianoPicker.cpp
         Source/ui/TrackList.cpp
         Source/ui/TrackGlance.cpp
@@ -162,6 +168,7 @@ if(CHIMEDES_BUILD_APP)
             Tests/audio/AudioTests.cpp
             Tests/audio/AllocationCounter.cpp
             Source/audio/AudioEngine.cpp
+            Source/audio/MidiOutSender.cpp
             Source/audio/OfflineRender.cpp
         )
         target_include_directories(ChimedesAudioTests PRIVATE Tests)

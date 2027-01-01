@@ -18,20 +18,21 @@ namespace chimedes::model
 //   - distribution .............. nodes spread evenly, bunched at the start or at the end
 //   - closeness ................. vertical spread, from compact to wide
 //   - overall length ............ 4, 6, 8, 12 or 16 beats from start to end
-//   - notes ..................... a random scale and key, with the odd chord
+//   - notes ..................... a random scale and key (with the key lock on, the
+//                                 project's), with the odd chord
 //
 // The resulting graph can always be played: every node hangs from an earlier one
 // (further left), so all of them are reachable from the start, even in directed
 // graphs, and the end is the rightmost node.
-void randomizeGraph (Track& track, std::uint32_t seed);
+void randomizeGraph (Track& track, std::uint32_t seed, const KeyLock& key = {});
 
 // The others keep the graph (nodes, positions and edges) and change one thing only.
 // The same seed always gives the same result.
 
-// Notes: a new scale and key; the melody follows the edges from the start (each
+// Notes: a new scale and key (or the locked one); the melody follows the edges from the start (each
 // node takes a scale step from the one before it), with the odd chord, and the
 // end resolves to the tonic.
-void randomizeNotes (Track& track, std::uint32_t seed);
+void randomizeNotes (Track& track, std::uint32_t seed, const KeyLock& key = {});
 
 // Rhythm: note durations and velocities. The end node keeps its duration, so in
 // timeline mode the cycle stays the same length.
@@ -46,6 +47,10 @@ void randomizeInstruments (Track& track, std::uint32_t seed, const std::vector<I
 void randomizeAlgorithm (Track& track, std::uint32_t seed);
 
 // All of the above: a new graph with its notes, rhythm, instruments and algorithm.
-void randomizeEverything (Track& track, std::uint32_t seed, const std::vector<InstrumentId>& available);
+void randomizeEverything (Track& track, std::uint32_t seed, const std::vector<InstrumentId>& available,
+                          const KeyLock& key = {});
+
+// A random key and scale, with the lock on.
+KeyLock randomKey (std::uint32_t seed);
 
 } // namespace chimedes::model
