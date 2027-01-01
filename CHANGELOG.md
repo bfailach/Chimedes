@@ -6,6 +6,23 @@ All notable changes to Chimedes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Copy and paste** nodes with the edges between them, within a track or from one to another: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D to duplicate, or the right-click menu.
+- **Select several nodes**: Shift+click, Shift+drag a rectangle, or Ctrl+A. They move, nudge and delete together.
+- **Mixer** (the faders button, or **M**): volume, pan, mute and solo for each track. Solo is also in the track list. WAV and MIDI exports follow the mix.
+- **Scale and key lock**: pick one of 13 scales and a key, and every note plays as the closest one in it. Nodes keep their own notes, so turning it off brings them back. Random notes use the locked key, and the dice can pick a new one.
+- **MIDI out**: send the tracks to a synth or another app, each on its own channel. On macOS and Linux, Chimedes can also open a port of its own.
+- **MIDI in**: play a MIDI keyboard with the active track's instrument, and propose its notes for the selected node.
+
+### Changed
+
+- In MIDI files, tracks that share an instrument get separate channels when their volume or pan differ.
+
+### Fixed
+
+- Releasing Ctrl before the letter of a shortcut such as Ctrl+S no longer plays a note on the panel's piano.
+
 ## [0.1.2] - 2026-12-24
 
 If you open projects made by other people, update: a file with more than 16 tracks could write outside the app's memory in 0.1.1.

@@ -260,7 +260,7 @@ def roadmap_svg(mode):
 
     # Ruler and beat lines, as at the top of the canvas.
     out.append(f'<path d="M28 56H{width - 28}" stroke="{t["grid"]}" stroke-width="1"/>')
-    for label, key in (("SHIPPED", "shipped"), ("NOW · v0.1.1", "now"), ("NEXT", "next"), ("THEN", "then"),
+    for label, key in (("SHIPPED", "shipped"), ("NOW · v0.1.2", "now"), ("NEXT RELEASE", "next"), ("THEN", "then"),
                        ("LATER", "later"), ("1.0", "end")):
         x = COLS[key]
         out.append(f'<path d="M{x} 50V{height - 70}" stroke="{t["grid"]}" stroke-width="1"/>')
@@ -276,7 +276,7 @@ def roadmap_svg(mode):
 
     # Edges: straight, stopping at the edge of the node, with an arrowhead.
     def radius(node):
-        return 15 if node in ("now", "end") else (13 if node in shipped else 9)
+        return 15 if node in ("now", "end") else (13 if node in shipped or node[0] == "n" else 9)
 
     def curve(sx, sy, ex, ey):
         # Leaves and arrives horizontally, so it never cuts through a label.
@@ -304,7 +304,7 @@ def roadmap_svg(mode):
     # Nodes: shipped ones lit in their note colour, the rest stars at rest.
     for node_id, col, row, title, detail in NODES:
         x, y = pos[node_id]
-        if node_id in shipped:
+        if node_id in shipped or col == "next":   # the next release is built too
             colour = pitch(LANES[row][1], t)
             out.append(f'<circle cx="{x}" cy="{y}" r="16" fill="{colour}" opacity="0.5" filter="url(#glow)"/>')
             out.append(f'<circle cx="{x}" cy="{y}" r="13" fill="none" stroke="{colour}" stroke-width="1.5" stroke-opacity="0.7"/>')
@@ -320,7 +320,7 @@ def roadmap_svg(mode):
                '<animate attributeName="opacity" values="0.2;0.55;0.2" dur="2.4s" repeatCount="indefinite"/></circle>')
     out.append(f'<circle cx="{x}" cy="{y}" r="15" fill="none" stroke="{t["start"]}" stroke-width="2"/>')
     out.append(f'<circle cx="{x}" cy="{y}" r="9.5" fill="{t["accent"]}"/>')
-    out.append(text("v0.1.1", x, y + 40, 16, t["text"], face=MONO, anchor="middle", halo=t["bg"]))
+    out.append(text("v0.1.2", x, y + 40, 16, t["text"], face=MONO, anchor="middle", halo=t["bg"]))
     out.append(text("start", x, y + 58, 12.5, t["start"], anchor="middle", halo=t["bg"]))
 
     # 1.0: the end node (violet ring).
@@ -336,7 +336,7 @@ def roadmap_svg(mode):
     ly = height - 34
     lx = 40
     out.append(f'<circle cx="{lx}" cy="{ly - 4}" r="6" fill="{pitch(LANES[0][1], t)}"/>')
-    out.append(text("shipped", lx + 14, ly, 13, t["secondary"]))
+    out.append(text("built", lx + 14, ly, 13, t["secondary"]))
     lx += 100
     out.append(f'<circle cx="{lx}" cy="{ly - 4}" r="5.5" fill="{t["star"]}"/>')
     out.append(text("planned", lx + 14, ly, 13, t["secondary"]))
