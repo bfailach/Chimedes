@@ -23,9 +23,9 @@ namespace
         std::vector<std::pair<const model::Track*, Schedule>> out;
         for (const auto& t : project.tracks)
         {
-            if (t.muted)
+            if (! model::isAudible (project, t))
                 continue;
-            auto result = buildSchedule (t);
+            auto result = buildSchedule (t, project.key);
             if (result.ok() && result.schedule->cycleLengthBeats > 0.0 && ! result.schedule->events.empty())
                 out.emplace_back (&t, *result.schedule);
         }
@@ -100,17 +100,37 @@ namespace
     {
         return static_cast<std::uint32_t> (std::llround (std::max (0.0, beats) * ticksPerBeat));
     }
+
+    MidiSound soundOf (const model::Track& track, model::InstrumentId instrument)
+    {
+        return { instrument, track.volumeDb, track.pan };
+    }
+
+    // Controller 7. General MIDI synths start at 100, which stands for 0 dB here, and
+    // follow 40 log10 (value / 127). The most it can add is 4 dB.
+    std::uint8_t volumeController (double volumeDb)
+    {
+        if (volumeDb <= model::minVolumeDb)
+            return 0;
+        return static_cast<std::uint8_t> (std::clamp (std::lround (100.0 * std::pow (10.0, volumeDb / 40.0)), 1L, 127L));
+    }
+
+    // Controller 10: 0 left, 64 centre, 127 right.
+    std::uint8_t panController (double pan)
+    {
+        return static_cast<std::uint8_t> (std::clamp (std::lround (64.0 + pan * 64.0), 0L, 127L));
+    }
 }
 
-std::map<model::InstrumentId, int> midiChannels (const model::Project& project)
+std::map<MidiSound, int> midiChannels (const model::Project& project)
 {
-    std::map<model::InstrumentId, int> channels;
+    std::map<MidiSound, int> channels;
     for (const auto& [track, schedule] : soundingTracks (project))
         for (const auto& e : schedule.events)
-            if (channels.count (e.instrument) == 0)
+            if (const auto sound = soundOf (*track, e.instrument); channels.count (sound) == 0)
             {
                 const auto next = channels.size() % usableChannels.size();
-                channels.emplace (e.instrument, usableChannels[next]);
+                channels.emplace (sound, usableChannels[next]);
             }
     return channels;
 }
@@ -148,18 +168,23 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
     const auto tracks = soundingTracks (project);
     const auto endTick = toTicks (lengthBeats);
     const auto channels = midiChannels (project);
-    const auto channelOf = [&channels] (model::InstrumentId id) { return channels.at (id); };
 
-    // Channels used by more than one program (only with more than 15 instruments).
+    // Channels used by more than one program, or with more than one mix (only with more
+    // than 15 sounds).
     std::map<int, std::set<int>> programsByChannel;
-    for (const auto& [id, channel] : channels)
-        if (const auto program = model::instruments::gmProgram (id); program >= 0)
+    std::map<int, std::set<std::pair<int, int>>> mixesByChannel;
+    for (const auto& [sound, channel] : channels)
+    {
+        if (const auto program = model::instruments::gmProgram (sound.instrument); program >= 0)
             programsByChannel[channel].insert (program);
+        mixesByChannel[channel].insert ({ volumeController (sound.volumeDb), panController (sound.pan) });
+    }
     const auto isShared = [&programsByChannel] (int channel)
     {
         const auto it = programsByChannel.find (channel);
         return it != programsByChannel.end() && it->second.size() > 1;
     };
+    const auto isMixShared = [&mixesByChannel] (int channel) { return mixesByChannel.at (channel).size() > 1; };
 
     Writer file;
     file.text ("MThd");
@@ -184,6 +209,15 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
 
     for (const auto& [track, schedule] : tracks)
     {
+        const auto channelOf = [&channels, t = track] (model::InstrumentId id) { return channels.at (soundOf (*t, id)); };
+        const auto addMix = [volume = volumeController (track->volumeDb), pan = panController (track->pan)]
+                            (std::vector<MidiEvent>& list, std::uint32_t tick, int order, int channel)
+        {
+            const auto status = static_cast<std::uint8_t> (0xb0 | channel);
+            list.push_back ({ tick, order, { status, 7, volume } });
+            list.push_back ({ tick, order, { status, 10, pan } });
+        };
+
         std::vector<MidiEvent> events;
         events.push_back (metaText (0x03, track->name.empty() ? std::string ("Track") : track->name));
 
@@ -195,6 +229,15 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
                 programs.insert ({ channelOf (e.instrument), program });
         for (const auto& [channel, program] : programs)
             events.push_back ({ 0, -1, { static_cast<std::uint8_t> (0xc0 | channel), static_cast<std::uint8_t> (program) } });
+
+        // The mix, the same way. A track left as it was says nothing about it.
+        if (track->volumeDb != 0.0 || track->pan != 0.0)
+        {
+            std::set<int> mixed;
+            for (const auto& e : schedule.events)
+                if (const auto channel = channelOf (e.instrument); ! isMixShared (channel) && mixed.insert (channel).second)
+                    addMix (events, 0, -1, channel);
+        }
 
         // The cycle loops that fit in the length; notes are cut at the end.
         struct Note { std::uint32_t start, end; int channel, pitch, velocity, program; };
@@ -235,6 +278,8 @@ std::vector<std::uint8_t> exportMidi (const model::Project& project, double leng
             const auto pitch = static_cast<std::uint8_t> (n.pitch);
             if (n.program >= 0 && isShared (n.channel))
                 events.push_back ({ n.start, 1, { static_cast<std::uint8_t> (0xc0 | channel), static_cast<std::uint8_t> (n.program) } });
+            if (isMixShared (n.channel))
+                addMix (events, n.start, 1, n.channel);
             events.push_back ({ n.start, 1, { static_cast<std::uint8_t> (0x90 | channel), pitch, static_cast<std::uint8_t> (n.velocity) } });
             events.push_back ({ n.end, 0, { static_cast<std::uint8_t> (0x80 | channel), pitch, 0 } });
         }

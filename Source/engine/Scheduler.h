@@ -27,6 +27,7 @@ struct ScheduleResult
 
 // Computes the schedule of one cycle of the track. It is a pure function: it does
 // not touch audio or UI, and is called again every time the track changes.
-ScheduleResult buildSchedule (const model::Track& track);
+// With the key lock on, the events carry the notes of the key (see snapToKey).
+ScheduleResult buildSchedule (const model::Track& track, const model::KeyLock& key = {});
 
 } // namespace chimedes::engine

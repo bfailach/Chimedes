@@ -10,6 +10,7 @@
 #include "engine/Schedule.h"
 #include "engine/Sequencer.h"
 #include "audio/InstrumentSynth.h"
+#include "audio/NoteQueues.h"
 #include "audio/SampleSynth.h"
 
 namespace chimedes::audio
@@ -19,11 +20,12 @@ namespace chimedes::audio
 // sound card and offline rendering (WAV export).
 //
 // Threading rules:
-//   - publishSchedule, play, pause, stop, setBpm, collectGarbage and preview notes
-//     (previewNoteOn/Off): UI thread only.
+//   - publishSchedule, setTrackMix, play, pause, stop, setBpm, collectGarbage and
+//     preview notes (previewNoteOn/Off): UI thread only.
+//   - liveNoteOn/Off: one thread at a time (see LiveMidiInput).
 //   - getNextAudioBlock: audio thread only. It does not allocate or free memory
-//     (Tests/audio checks it). Schedules, transport and preview notes arrive through
-//     atomics and a lock-free queue. The only lock is the one inside
+//     (Tests/audio checks it). Schedules, transport, the mix and preview notes arrive
+//     through atomics and lock-free queues; notes for MIDI devices leave the same way. The only lock is the one inside
 //     juce::Synthesiser; the UI takes it just to swap the list of samples, an
 //     exchange of pointers, when a sample is loaded or removed.
 //   - Old schedules and samples are never freed on the audio thread: collectGarbage
@@ -47,6 +49,14 @@ public:
     // Publishes a track's schedule (0..maxTracks-1). nullptr silences it.
     // Takes effect on the next audio block, keeping the position in the cycle.
     void publishSchedule (int slot, std::shared_ptr<const engine::Schedule> schedule);
+
+    // A track's volume in decibels and pan (-1 to 1). It glides to them, so moving a
+    // slider does not click; set before prepareToPlay, they apply from the first sample.
+    void setTrackMix (int slot, double volumeDb, double pan) noexcept;
+
+    // Whether the tracks are heard here. Turned off to only play a MIDI device; the
+    // preview notes always sound.
+    void setTracksAudible (bool shouldBeAudible) noexcept { tracksAudible.store (shouldBeAudible); }
 
     void play() noexcept;
     void pause() noexcept;
@@ -74,6 +84,20 @@ public:
     void previewNoteOff (int pitch, int instrument) noexcept;
     void previewAllNotesOff() noexcept;
 
+    // The same for a MIDI keyboard, from its own thread.
+    void liveNoteOn (int pitch, int velocity, int instrument) noexcept;
+    void liveNoteOff (int pitch, int instrument) noexcept;
+
+    // --- MIDI out ------------------------------------------------------------
+
+    // While enabled, every note the tracks play also goes to the queue, on the channel
+    // of its track (slot + 1), with the time it is due. MidiOutSender reads it.
+    void setMidiOutEnabled (bool shouldBeEnabled) noexcept { midiOutEnabled.store (shouldBeEnabled); }
+    MidiOutQueue& getMidiOutQueue() noexcept { return midiOutQueue; }
+
+    // How long audio takes to be heard, so that MIDI waits for it.
+    void setOutputLatency (double milliseconds) noexcept { outputLatencyMs.store (milliseconds); }
+
     // Replaces the loaded samples (instruments 7..16) on every track and in the
     // preview notes. Notes still sounding with a removed sample end normally.
     // UI thread only.
@@ -87,6 +111,10 @@ private:
         engine::Sequencer sequencer;
         InstrumentSynthesiser synth;
         juce::MidiBuffer midi;
+
+        // Mixer: gain of each side, written by the UI, and the glide towards it, on audio.
+        std::array<std::atomic<float>, 2> targetGain { 1.0f, 1.0f };
+        std::array<juce::SmoothedValue<float>, 2> gain;
     };
 
     struct Published
@@ -96,18 +124,16 @@ private:
         int retiredTicks = -1;  // -1 = current
     };
 
-    struct PreviewMessage
-    {
-        int pitch = 0;          // -1 = all notes off
-        int velocity = 0;       // 0 = note-off
-        int instrument = 1;
-    };
-
-    void pushPreview (const PreviewMessage& message) noexcept;
     void collectPreview();
+    void addPreview (const PreviewMessage& message);
 
-    void renderTrack (TrackSlot& slot, juce::AudioBuffer<float>& buffer,
-                      int startSample, int numSamples, double fromBeat, double beatsPerSample);
+    // Sends the notes that are sounding on a track off to the MIDI device.
+    void stopTrackNotes (TrackSlot& slot, int channel, double timeMs);
+
+    // Renders a piece of a track into `trackBuffer`. Its notes also go to the MIDI
+    // queue, if enabled, `timeMs` being when the piece is heard.
+    void renderTrack (TrackSlot& slot, int channel, int numSamples, double fromBeat, double beatsPerSample, double timeMs);
+    void mixTrack (TrackSlot& slot, int numSamples);
 
     std::array<std::unique_ptr<TrackSlot>, maxTracks> slots;
     std::vector<Published> published;  // UI only
@@ -124,14 +150,18 @@ private:
     // Everything is mixed here first: channels 0-1 dry, 2-3 the reverb send.
     // Blocks longer than it are rendered in pieces.
     juce::AudioBuffer<float> mix { 4, 1024 };
+    juce::AudioBuffer<float> trackBuffer { 4, 1024 };   // one track, before its volume and pan
     juce::Reverb reverb;
     double sendCoefficient = 0.98;          // high-pass on the send, so the room is not boomy
     std::array<double, 2> sendState {}, sendPrevious {};
 
-    // Lock-free queue from the UI to audio (one producer, one consumer).
-    static constexpr int previewQueueSize = 256;
-    juce::AbstractFifo previewFifo { previewQueueSize };
-    std::array<PreviewMessage, previewQueueSize> previewQueue {};
+    std::atomic<bool> tracksAudible { true };
+    std::atomic<bool> midiOutEnabled { false };
+    std::atomic<double> outputLatencyMs { 0.0 };
+    MidiOutQueue midiOutQueue;      // from audio to the MIDI thread
+
+    PreviewQueue previewQueue;      // from the UI to audio
+    PreviewQueue liveQueue;         // from a MIDI keyboard to audio
     InstrumentSynthesiser previewSynth;
     juce::MidiBuffer previewMidi;
 

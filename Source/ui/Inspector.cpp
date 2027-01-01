@@ -5,6 +5,7 @@
 
 #include "model/Instruments.h"
 #include "model/NoteNames.h"
+#include "model/Scales.h"
 #include "model/TrackEditing.h"
 #include "ui/Text.h"
 #include "ui/Theme.h"
@@ -215,7 +216,7 @@ void Inspector::editNode (const std::function<void (model::Node&)>& change)
     });
 }
 
-void Inspector::refresh (const model::Track& track, model::NodeId selectedNode)
+void Inspector::refresh (const model::Track& track, model::NodeId selectedNode, int selectedCount, const model::KeyLock& key)
 {
     modeBox.setSelectedItemIndex (track.mode == model::PlaybackMode::Timeline ? 0 : 1, juce::dontSendNotification);
     treeBox.setSelectedItemIndex (static_cast<int> (track.treeMethod), juce::dontSendNotification);
@@ -261,17 +262,22 @@ void Inspector::refresh (const model::Track& track, model::NodeId selectedNode)
         c->setVisible (n != nullptr);
 
     noSelectionLabel.setVisible (n == nullptr);
+    noSelectionLabel.setText (selectedCount > 1 ? juce::String (selectedCount) + " nodes selected."
+                                                : juce::String ("Select a node to edit it."),
+                              juce::dontSendNotification);
+    piano.setKeyLock (key);
 
     // The node section grows or shrinks: the instrument list gets what is left.
     if (selectionShown != (n != nullptr))
         resized();
 
+    auditionInstrument = static_cast<int> (model::resolveInstrument (track, n != nullptr ? *n : model::Node{}));
+
     if (n == nullptr)
         return;
 
     auditionVelocity = n->velocity;
-    auditionInstrument = static_cast<int> (model::resolveInstrument (track, *n));
-    piano.setPitches (n->pitches);
+    piano.setPitches (model::snapToKey (key, n->pitches));
     updateNotesDisplay();
     nodeInstrumentItem = model::instruments::isValid (n->instrument) ? static_cast<int> (n->instrument) + 1
                                                                      : nodeUsesTrackItem;
@@ -399,6 +405,12 @@ bool Inspector::handlePianoKeyStateChange()
         return false;
 
     return piano.handleKeyStateChange();
+}
+
+void Inspector::handleMidiNote (int pitch, bool isDown)
+{
+    if (node != model::noNode)
+        piano.midiNote (pitch, isDown);
 }
 
 void Inspector::setSampleChoices (std::vector<std::pair<model::InstrumentId, juce::String>> samples, bool canLoadMore)

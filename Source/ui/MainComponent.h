@@ -14,6 +14,8 @@
 #include "ui/IconButton.h"
 #include "ui/Inspector.h"
 #include "ui/LogoMark.h"
+#include "ui/MidiSettings.h"
+#include "ui/MixerPanel.h"
 #include "ui/TrackGlance.h"
 #include "ui/TrackList.h"
 #include "ui/TransportButton.h"
@@ -59,6 +61,7 @@ private:
     void applyEdit (const EditCallbacks::Change& change);
     void beginGesture();
     void updateGesture (const EditCallbacks::Change& change);
+    void updateProjectGesture (const std::function<void (model::Project&)>& change);   // any track
     void endGesture();
 
     // Changes to the project (new, deleted, muted tracks...), with undo.
@@ -82,12 +85,21 @@ private:
     // The canvas being edited: the track window's when it is open, otherwise the main one.
     GraphView& editorView() noexcept { return glance != nullptr ? glance->graph() : graphView; }
     void clearSelection();
+    void refreshInspector();   // and what a MIDI keyboard plays: the same instrument
+
+    // Copy and paste. `where` is a point of the canvas; without it, the mouse's.
+    void clipboardAction (GraphView::ClipboardAction action, std::optional<juce::Point<double>> where = {});
+    void connectCanvas (GraphView& canvas);
+    model::GraphClip clipboard;
+
+    void setMixerShown (bool shouldShow);
+    void showKeyMenu();
     void duplicateTrack (std::size_t index);
     void deleteTrack (std::size_t index);
 
     void rebuildSchedules();
     // Random: the dice applies `randomKind`; the options button chooses it.
-    enum class RandomKind { Graph, Notes, Rhythm, Instruments, Algorithm, Everything, EverythingAllTracks };
+    enum class RandomKind { Graph, Notes, Rhythm, Instruments, Algorithm, Everything, EverythingAllTracks, Key };
     static juce::String randomKindName (RandomKind kind);
     void applyRandom (RandomKind kind);
     void showRandomOptions();
@@ -102,6 +114,7 @@ private:
 
     // Sound samples
     void forgetDecodedSamples();              // those the open project does not use
+    void forgetClipboardSamples();            // those of the project being closed
     void syncSamples();                       // decodes new ones and hands them to the engine
     void loadSample (bool forNode);           // "Load sample…"
     std::shared_ptr<const juce::AudioBuffer<float>> decodeSample (const juce::File& file, double& sampleRate,
@@ -134,6 +147,7 @@ private:
     audio::AudioEngine engine;
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer audioPlayer;
+    MidiSettings midi { engine, deviceManager };
 
     // Data: the project with all its tracks; `active` is the one being edited.
     model::Project project;
@@ -181,6 +195,9 @@ private:
     IconButton saveButton { "Save (Ctrl+S)", IconButton::Icon::Save };
     IconButton exportButton { "Export to WAV or MIDI (Ctrl+E)", IconButton::Icon::Export };
     IconButton panelButton { "Hide panel (Tab)", IconButton::Icon::Panel };
+    juce::TextButton keyButton;
+    IconButton mixerButton { "Mixer (M)", IconButton::Icon::Mixer };
+    IconButton midiButton { "MIDI devices", IconButton::Icon::Midi };
     IconButton undoButton { "Undo (Ctrl+Z)", IconButton::Icon::Undo };
     IconButton redoButton { "Redo (Ctrl+Y)", IconButton::Icon::Redo };
     juce::Label statusLabel;
@@ -188,6 +205,7 @@ private:
     GraphView graphView;
     Inspector inspector;
     TrackList trackList;
+    MixerPanel mixer;
     DimOverlay dimOverlay;
     std::unique_ptr<TrackGlance> glance;
     model::TrackId glanceTrackId = 0;

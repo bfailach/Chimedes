@@ -8,12 +8,12 @@ namespace chimedes::audio
 
 namespace
 {
-    // Sink that drops messages (when turning notes off, the synth already handles it).
-    constexpr auto ignoreMessages = [] (double, int, int, int, bool) {};
-
     // Room for the messages of one piece of audio (up to 1024 samples or a device
     // block). A note uses about 20 bytes, so this is over 3000 notes in a piece.
     constexpr std::size_t midiBytes = 64 * 1024;
+
+    // How long volume and pan take to reach a new value.
+    constexpr double gainGlideSeconds = 0.02;
 }
 
 AudioEngine::AudioEngine()
@@ -62,6 +62,7 @@ void AudioEngine::prepareToPlay (int samplesPerBlockExpected, double newSampleRa
 {
     sampleRate = newSampleRate;
     mix.setSize (4, std::max (1024, samplesPerBlockExpected));
+    trackBuffer.setSize (4, mix.getNumSamples());
     reverb.setSampleRate (newSampleRate);
     reverb.reset();
     sendCoefficient = std::exp (-juce::MathConstants<double>::twoPi * 180.0 / newSampleRate);
@@ -72,6 +73,13 @@ void AudioEngine::prepareToPlay (int samplesPerBlockExpected, double newSampleRa
     {
         slot->synth.setCurrentPlaybackSampleRate (newSampleRate);
         slot->midi.ensureSize (midiBytes);  // so nothing is allocated inside the audio callback
+
+        const auto audible = tracksAudible.load();
+        for (std::size_t side = 0; side < 2; ++side)
+        {
+            slot->gain[side].reset (newSampleRate, gainGlideSeconds);
+            slot->gain[side].setCurrentAndTargetValue (audible ? slot->targetGain[side].load() : 0.0f);
+        }
     }
 
     previewSynth.setCurrentPlaybackSampleRate (newSampleRate);
@@ -87,14 +95,19 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
     const juce::ScopedNoDenormals noDenormals;   // decaying tails must not get slow
     block.clearActiveBufferRegion();
 
+    // When the first sample of this block is heard: at best, once the block is over.
+    const auto blockMs = 1000.0 * block.numSamples / sampleRate;
+    const auto heardAt = midiOutEnabled.load() ? juce::Time::getMillisecondCounterHiRes() + std::max (blockMs, outputLatencyMs.load()) : 0.0;
+
     // Both are read here: a pause left pending by a stop would cut the next notes.
     const bool pauseNow = pauseRequested.exchange (false);
 
     if (stopRequested.exchange (false))
     {
-        for (auto& slot : slots)
+        for (std::size_t i = 0; i < slots.size(); ++i)
         {
-            slot->sequencer.allNotesOff (position, ignoreMessages);
+            auto& slot = slots[i];
+            stopTrackNotes (*slot, static_cast<int> (i) + 1, heardAt);
             slot->sequencer.rewind();
             slot->synth.allNotesOff (0, false);
         }
@@ -104,9 +117,10 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
     }
     else if (pauseNow)
     {
-        for (auto& slot : slots)
+        for (std::size_t i = 0; i < slots.size(); ++i)
         {
-            slot->sequencer.allNotesOff (position, ignoreMessages);
+            auto& slot = slots[i];
+            stopTrackNotes (*slot, static_cast<int> (i) + 1, heardAt);
             slot->synth.allNotesOff (0, true);  // with release tail
         }
     }
@@ -141,17 +155,23 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
         const auto n = std::min (block.numSamples - done, mix.getNumSamples());
         mix.clear (0, n);
 
-        for (auto& slot : slots)
+        for (std::size_t i = 0; i < slots.size(); ++i)
         {
+            auto& slot = *slots[i];
+            trackBuffer.clear (0, n);
+
             if (isRunning)
             {
-                renderTrack (*slot, mix, 0, n, position, beatsPerSample);
+                renderTrack (slot, static_cast<int> (i) + 1, n, position, beatsPerSample,
+                             heardAt + 1000.0 * done / sampleRate);
             }
             else
             {
-                slot->midi.clear();  // no new notes, but release tails keep sounding
-                slot->synth.renderNextBlock (mix, slot->midi, 0, n);
+                slot.midi.clear();  // no new notes, but release tails keep sounding
+                slot.synth.renderNextBlock (trackBuffer, slot.midi, 0, n);
             }
+
+            mixTrack (slot, n);
         }
 
         if (isRunning)
@@ -208,34 +228,74 @@ void AudioEngine::getNextAudioBlock (const juce::AudioSourceChannelInfo& block)
 void AudioEngine::collectPreview()
 {
     previewMidi.clear();
-    constexpr int startSample = 0;
-
-    const auto scope = previewFifo.read (previewFifo.getNumReady());
-    const auto take = [&] (int start, int count)
-    {
-        for (int i = start; i < start + count; ++i)
-        {
-            const auto& m = previewQueue[static_cast<std::size_t> (i)];
-            const auto channel = engineChannelFor (m.instrument);
-            if (channel == builtInChannel)
-                previewMidi.addEvent (juce::MidiMessage::programChange (channel, m.instrument), startSample);
-
-            if (m.pitch < 0)
-                previewMidi.addEvent (juce::MidiMessage::allNotesOff (channel), startSample);
-            else if (m.velocity > 0)
-                previewMidi.addEvent (juce::MidiMessage::noteOn (channel, m.pitch, static_cast<juce::uint8> (std::clamp (m.velocity, 1, 127))), startSample);
-            else
-                previewMidi.addEvent (juce::MidiMessage::noteOff (channel, m.pitch), startSample);
-        }
-    };
-    take (scope.startIndex1, scope.blockSize1);
-    take (scope.startIndex2, scope.blockSize2);
+    previewQueue.readAll ([this] (const PreviewMessage& m) { addPreview (m); });
+    liveQueue.readAll ([this] (const PreviewMessage& m) { addPreview (m); });
 }
 
-void AudioEngine::renderTrack (TrackSlot& slot, juce::AudioBuffer<float>& buffer,
-                               int startSample, int numSamples, double fromBeat, double beatsPerSample)
+void AudioEngine::addPreview (const PreviewMessage& m)
+{
+    constexpr int startSample = 0;
+
+    const auto channel = engineChannelFor (m.instrument);
+    if (channel == builtInChannel)
+        previewMidi.addEvent (juce::MidiMessage::programChange (channel, m.instrument), startSample);
+
+    if (m.pitch < 0)
+        previewMidi.addEvent (juce::MidiMessage::allNotesOff (channel), startSample);
+    else if (m.velocity > 0)
+        previewMidi.addEvent (juce::MidiMessage::noteOn (channel, m.pitch, static_cast<juce::uint8> (std::clamp (m.velocity, 1, 127))), startSample);
+    else
+        previewMidi.addEvent (juce::MidiMessage::noteOff (channel, m.pitch), startSample);
+}
+
+void AudioEngine::stopTrackNotes (TrackSlot& slot, int channel, double timeMs)
+{
+    // The synthesiser turns its own notes off; only the MIDI device needs each one.
+    const bool toDevice = midiOutEnabled.load();
+    slot.sequencer.allNotesOff (position, [&] (double, int pitch, int, int, bool)
+    {
+        if (toDevice)
+            midiOutQueue.push ({ timeMs, channel, std::clamp (pitch, 0, 127), 0 });
+    });
+}
+
+void AudioEngine::mixTrack (TrackSlot& slot, int numSamples)
+{
+    const auto audible = tracksAudible.load();
+
+    for (std::size_t side = 0; side < 2; ++side)
+    {
+        auto& gain = slot.gain[side];
+        gain.setTargetValue (audible ? slot.targetGain[side].load() : 0.0f);
+
+        // Channels 0-1 are the dry sound and 2-3 what goes to the reverb: a track's
+        // echo follows its volume and pan.
+        const auto dry = static_cast<int> (side), send = dry + 2;
+        if (! gain.isSmoothing())
+        {
+            for (const auto channel : { dry, send })
+                mix.addFrom (channel, 0, trackBuffer, channel, 0, numSamples, gain.getTargetValue());
+            continue;
+        }
+
+        const auto* dryIn = trackBuffer.getReadPointer (dry);
+        const auto* sendIn = trackBuffer.getReadPointer (send);
+        auto* dryOut = mix.getWritePointer (dry);
+        auto* sendOut = mix.getWritePointer (send);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const auto g = gain.getNextValue();
+            dryOut[i] += g * dryIn[i];
+            sendOut[i] += g * sendIn[i];
+        }
+    }
+}
+
+void AudioEngine::renderTrack (TrackSlot& slot, int trackChannel, int numSamples,
+                               double fromBeat, double beatsPerSample, double timeMs)
 {
     slot.midi.clear();
+    const bool toDevice = midiOutEnabled.load();
 
     const auto toBeat = fromBeat + numSamples * beatsPerSample;
 
@@ -248,16 +308,20 @@ void AudioEngine::renderTrack (TrackSlot& slot, juce::AudioBuffer<float>& buffer
         // program change that says which instrument (see InstrumentSynth.h).
         const auto channel = engineChannelFor (instrument);
         if (channel == builtInChannel)
-            slot.midi.addEvent (juce::MidiMessage::programChange (channel, instrument), startSample + offset);
+            slot.midi.addEvent (juce::MidiMessage::programChange (channel, instrument), offset);
 
         const auto message = isNoteOn
             ? juce::MidiMessage::noteOn (channel, pitch, static_cast<juce::uint8> (std::clamp (velocity, 1, 127)))
             : juce::MidiMessage::noteOff (channel, pitch);
 
-        slot.midi.addEvent (message, startSample + offset);
+        slot.midi.addEvent (message, offset);
+
+        if (toDevice)
+            midiOutQueue.push ({ timeMs + 1000.0 * offset / sampleRate, trackChannel, std::clamp (pitch, 0, 127),
+                                 isNoteOn ? std::clamp (velocity, 1, 127) : 0 });
     });
 
-    slot.synth.renderNextBlock (buffer, slot.midi, startSample, numSamples);
+    slot.synth.renderNextBlock (trackBuffer, slot.midi, 0, numSamples);
 }
 
 // ---------------------------------------------------------------------------
@@ -355,30 +419,47 @@ void AudioEngine::restart() noexcept
     playing.store (true);
 }
 
-void AudioEngine::pushPreview (const PreviewMessage& message) noexcept
+void AudioEngine::setTrackMix (int slot, double volumeDb, double pan) noexcept
 {
-    const auto scope = previewFifo.write (1);
-    if (scope.blockSize1 > 0)
-        previewQueue[static_cast<std::size_t> (scope.startIndex1)] = message;
-    else if (scope.blockSize2 > 0)
-        previewQueue[static_cast<std::size_t> (scope.startIndex2)] = message;
+    if (slot < 0 || slot >= maxTracks)
+    {
+        jassertfalse;
+        return;
+    }
+
+    // Balance: in the centre both sides stay as they are, and moving to one side turns
+    // the other one down.
+    const auto volume = model::volumeGain (volumeDb);
+    auto& target = slots[static_cast<std::size_t> (slot)]->targetGain;
+    target[0].store (static_cast<float> (volume * (1.0 - std::clamp (pan, 0.0, 1.0))));
+    target[1].store (static_cast<float> (volume * (1.0 + std::clamp (pan, -1.0, 0.0))));
 }
 
 void AudioEngine::previewNoteOn (int pitch, int velocity, int instrument) noexcept
 {
-    pushPreview ({ std::clamp (pitch, 0, 127), std::max (1, velocity), instrument });
+    previewQueue.push ({ std::clamp (pitch, 0, 127), std::max (1, velocity), instrument });
 }
 
 void AudioEngine::previewNoteOff (int pitch, int instrument) noexcept
 {
-    pushPreview ({ std::clamp (pitch, 0, 127), 0, instrument });
+    previewQueue.push ({ std::clamp (pitch, 0, 127), 0, instrument });
 }
 
 void AudioEngine::previewAllNotesOff() noexcept
 {
-    pushPreview ({ -1, 0, static_cast<int> (model::instruments::organ) });   // every built-in
+    previewQueue.push ({ -1, 0, static_cast<int> (model::instruments::organ) });   // every built-in
     for (auto id = model::instruments::firstSample; id <= model::instruments::lastSample; ++id)
-        pushPreview ({ -1, 0, static_cast<int> (id) });
+        previewQueue.push ({ -1, 0, static_cast<int> (id) });
+}
+
+void AudioEngine::liveNoteOn (int pitch, int velocity, int instrument) noexcept
+{
+    liveQueue.push ({ std::clamp (pitch, 0, 127), std::max (1, velocity), instrument });
+}
+
+void AudioEngine::liveNoteOff (int pitch, int instrument) noexcept
+{
+    liveQueue.push ({ std::clamp (pitch, 0, 127), 0, instrument });
 }
 
 void AudioEngine::setBpm (double newBpm) noexcept

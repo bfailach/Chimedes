@@ -6,6 +6,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "model/Track.h"
+
 namespace chimedes::ui
 {
 
@@ -39,6 +41,14 @@ public:
     // the same (the track was refreshed by another edit), the proposal is kept.
     // If the lowest one is out of view, the keyboard moves to it.
     void setPitches (const std::vector<int>& pitches);
+
+    // With the key lock on, the keys outside the key are dimmed and playing one plays
+    // the closest note that is in it.
+    void setKeyLock (const model::KeyLock& newKey);
+
+    // A note of a MIDI keyboard: proposes it, as the computer keys do. It is already
+    // sounding, so it does not go through onAudition.
+    void midiNote (int pitch, bool isDown);
 
     // The current proposal (equal to the saved notes if there is none).
     const std::vector<int>& getPendingPitches() const noexcept { return pending; }
@@ -82,10 +92,13 @@ private:
 
     std::vector<int> saved;     // the node's notes
     std::vector<int> pending;   // the proposal (what is shown and saved with Enter)
+    model::KeyLock keyLock;
     int baseOctave = 3;         // the keyboard starts at C3
 
     int mousePitch = -1;            // key held with the mouse
     std::set<int> heldKeyCodes;     // letters held down
+    std::set<int> shortcutKeyCodes; // letters pressed with Ctrl or Cmd: not notes, even if it is released first
+    std::set<int> midiPitches;      // keys held on a MIDI keyboard
     std::set<int> soundingPitches;  // preview notes sounding, to turn them off
 
     juce::TextButton downButton { "<" }, upButton { ">" };

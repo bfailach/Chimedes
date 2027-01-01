@@ -16,6 +16,7 @@ namespace chimedes::ui
 // drawn in full and edited on the canvas and in the right panel.
 //   click .............. make the track active
 //   double-click ....... rename
+//   S .................. solo / unsolo
 //   speaker ............ mute / unmute
 //   right-click ........ rename, duplicate, delete
 //   + .................. new track
@@ -23,12 +24,14 @@ class TrackList : public juce::Component
 {
 public:
     static constexpr int maxTracks = model::maxTracks;
+    static constexpr int width = 256;
 
     TrackList();
     ~TrackList() override;
 
     std::function<void (std::size_t)> onSelect;
     std::function<void (std::size_t)> onToggleMute;
+    std::function<void (std::size_t)> onToggleSolo;
     std::function<void (std::size_t)> onDuplicate;
     std::function<void (std::size_t)> onDelete;
     std::function<void (std::size_t, juce::String)> onRename;
@@ -44,7 +47,6 @@ public:
 
 private:
     class Row;
-    class MuteButton;
 
     static constexpr int headerHeight = 34;
     static constexpr int rowHeight = 34;

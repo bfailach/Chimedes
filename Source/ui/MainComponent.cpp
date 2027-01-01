@@ -10,6 +10,7 @@
 #include "engine/Export.h"
 #include "model/ProjectFile.h"
 #include "model/Randomizer.h"
+#include "model/Scales.h"
 #include "ui/Text.h"
 #include "ui/Theme.h"
 
@@ -136,6 +137,10 @@ MainComponent::MainComponent()
     randomButton.onClick = [this] { applyRandom (randomKind); };
     randomOptionsButton.onClick = [this] { showRandomOptions(); };
     updateRandomTooltip();
+    keyButton.setTooltip ("Scale and key lock: notes play in the key");
+    keyButton.onClick = [this] { showKeyMenu(); };
+    mixerButton.onClick = [this] { setMixerShown (! mixer.isVisible()); };
+    midiButton.onClick = [this] { midi.showMenu (midiButton); };
     undoButton.onClick = [this] { undoManager.undo(); };
     redoButton.onClick = [this] { undoManager.redo(); };
 
@@ -153,7 +158,7 @@ MainComponent::MainComponent()
 
     graphView.callbacks = editCallbacks;
     inspector.callbacks = editCallbacks;
-    graphView.onSelectionChanged = [this] (model::NodeId node) { inspector.refresh (activeTrack(), node); };
+    connectCanvas (graphView);
     graphView.onActivateTrack = [this] (std::size_t index) { setActiveTrack (index); };
 
     // --- Samples -----------------------------------------------------------
@@ -169,9 +174,40 @@ MainComponent::MainComponent()
     {
         applyProjectEdit ([i] (model::Project& p) { p.tracks[i].muted = ! p.tracks[i].muted; });
     };
+    trackList.onToggleSolo = [this] (std::size_t i)
+    {
+        applyProjectEdit ([i] (model::Project& p) { p.tracks[i].soloed = ! p.tracks[i].soloed; });
+    };
     trackList.onRename = [this] (std::size_t i, juce::String name)
     {
         applyProjectEdit ([i, n = name.toStdString()] (model::Project& p) { p.tracks[i].name = n; });
+    };
+
+    mixer.onSelect = trackList.onSelect;
+    mixer.onToggleMute = trackList.onToggleMute;
+    mixer.onToggleSolo = trackList.onToggleSolo;
+    mixer.onBeginDrag = [this] { beginGesture(); };
+    mixer.onEndDrag = [this] { endGesture(); };
+    mixer.onMix = [this] (std::size_t i, double volumeDb, double pan)
+    {
+        const auto change = [=] (model::Project& p)
+        {
+            p.tracks[i].volumeDb = volumeDb;
+            p.tracks[i].pan = pan;
+        };
+
+        // While dragging, a live change inside the gesture; otherwise (wheel, double-click), one edit.
+        if (gestureStart.has_value())
+            updateProjectGesture (change);
+        else
+            applyProjectEdit (change);
+    };
+
+    // A MIDI keyboard proposes notes for the selected node, as the panel's piano does.
+    midi.onNote = [this] (int pitch, bool isDown)
+    {
+        if (inspectorShown)
+            inspector.handleMidiNote (pitch, isDown);
     };
 
     // Preview notes from the panel's keyboard: they sound right away, even when not playing.
@@ -189,6 +225,7 @@ MainComponent::MainComponent()
     dimOverlay.onClick = [this] { closeGlance (GlanceClose::Keep); };
     addAndMakeVisible (inspector);
     addAndMakeVisible (trackList);
+    addChildComponent (mixer);
     addAndMakeVisible (topBar);
     addAndMakeVisible (bottomBar);
 
@@ -202,7 +239,7 @@ MainComponent::MainComponent()
     statusBar.addAndMakeVisible (statusLabel);
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &bpmLabel, &bpmSlider, &stopButton, &playButton, &pauseButton,
+             &bpmLabel, &bpmSlider, &keyButton, &mixerButton, &midiButton, &stopButton, &playButton, &pauseButton,
              &randomButton, &randomOptionsButton, &undoButton, &redoButton })
         bottomBar.addAndMakeVisible (c);
 
@@ -210,6 +247,8 @@ MainComponent::MainComponent()
     const auto audioError = deviceManager.initialiseWithDefaultDevices (0, 2);
     audioPlayer.setSource (&engine);
     deviceManager.addAudioCallback (&audioPlayer);
+
+    midi.start();
 
     // The transport moves with the audio: without a device, playback does not move.
     if (audioError.isNotEmpty())
@@ -271,10 +310,15 @@ void MainComponent::beginGesture()
 
 void MainComponent::updateGesture (const EditCallbacks::Change& change)
 {
+    updateProjectGesture ([this, &change] (model::Project&) { change (activeTrack()); });
+}
+
+void MainComponent::updateProjectGesture (const std::function<void (model::Project&)>& change)
+{
     if (! gestureStart.has_value())
         gestureStart = project;
 
-    change (activeTrack());
+    change (project);
     projectChanged();
 }
 
@@ -343,8 +387,10 @@ void MainComponent::projectChanged()
 
     syncSamples();
     rebuildSchedules();
-    inspector.refresh (activeTrack(), editorView().getSelectedNode());
+    refreshInspector();
     trackList.refresh (project, active);
+    mixer.refresh (project, active);
+    keyButton.setButtonText (project.key.enabled ? juce::String (model::keyName (project.key)) : juce::String ("Key: free"));
     graphView.repaint();
     updateTitle();
     resized();   // the track list changes height
@@ -433,7 +479,7 @@ juce::Rectangle<int> MainComponent::glanceArea() const
     const auto left = trackList.getRight() + 24;
     const auto right = inspectorShown ? inspectorBounds().getX() - 16 : getWidth() - margin;
     const auto top = topBar.getBottom() + 16;
-    const auto bottom = (statusBar.isVisible() ? statusBar.getY() : bottomBar.getY()) - 16;
+    const auto bottom = (mixer.isVisible() ? mixer.getY() : statusBar.isVisible() ? statusBar.getY() : bottomBar.getY()) - 16;
     return { left, top, std::max (200, right - left), std::max (200, bottom - top) };
 }
 
@@ -442,6 +488,79 @@ void MainComponent::clearSelection()
     graphView.selectNode (model::noNode);
     if (glance != nullptr)
         glance->graph().selectNode (model::noNode);
+}
+
+void MainComponent::refreshInspector()
+{
+    inspector.refresh (activeTrack(), editorView().getSelectedNode(),
+                       static_cast<int> (editorView().getSelectedNodes().size()), project.key);
+    midi.input.setTarget (inspector.getAuditionInstrument(), project.key);
+}
+
+void MainComponent::connectCanvas (GraphView& canvas)
+{
+    canvas.onSelectionChanged = [this] { refreshInspector(); };
+    canvas.canPaste = [this] { return ! clipboard.empty(); };
+    canvas.onClipboardAction = [this] (GraphView::ClipboardAction action, juce::Point<double> where) { clipboardAction (action, where); };
+}
+
+void MainComponent::clipboardAction (GraphView::ClipboardAction action, std::optional<juce::Point<double>> where)
+{
+    using Action = GraphView::ClipboardAction;
+    auto& canvas = editorView();
+
+    if (action == Action::Paste)
+    {
+        canvas.paste (clipboard, where.has_value() ? where : canvas.mouseInModel());
+        return;
+    }
+
+    auto clip = model::copyNodes (activeTrack(), canvas.getSelectedNodes());
+    if (clip.empty())
+        return;
+
+    if (action == Action::Duplicate)
+    {
+        canvas.paste (clip, std::nullopt);   // the clipboard keeps what it had
+        return;
+    }
+
+    clipboard = std::move (clip);
+    if (action == Action::Cut)
+        canvas.deleteSelection();
+}
+
+void MainComponent::setMixerShown (bool shouldShow)
+{
+    mixer.setVisible (shouldShow);
+    mixerButton.setToggleState (shouldShow, juce::dontSendNotification);
+    resized();
+}
+
+void MainComponent::showKeyMenu()
+{
+    const auto change = [this] (const std::function<void (model::KeyLock&)>& edit)
+    {
+        applyProjectEdit ([&edit] (model::Project& p) { edit (p.key); });
+    };
+    const auto key = project.key;
+
+    // Choosing a tonic or a scale also turns the lock on.
+    juce::PopupMenu roots, scales;
+    for (int root = 0; root < 12; ++root)
+        roots.addItem (model::rootName (root), true, key.root == root,
+                       [change, root] { change ([root] (model::KeyLock& k) { k.root = root; k.enabled = true; }); });
+    for (const auto& info : model::allScales())
+        scales.addItem (info.name, true, key.scale == info.scale,
+                        [change, scale = info.scale] { change ([scale] (model::KeyLock& k) { k.scale = scale; k.enabled = true; }); });
+
+    juce::PopupMenu menu;
+    menu.addItem ("Lock to " + juce::String (model::keyName (key)), true, key.enabled,
+                  [change] { change ([] (model::KeyLock& k) { k.enabled = ! k.enabled; }); });
+    menu.addSeparator();
+    menu.addSubMenu ("Key: " + juce::String (model::rootName (key.root)), roots);
+    menu.addSubMenu ("Scale: " + juce::String (model::scaleInfo (key.scale).name), scales);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&keyButton).withDeletionCheck (keyButton));
 }
 
 void MainComponent::frameEditor()
@@ -460,7 +579,7 @@ void MainComponent::openGlance (std::size_t returnIndex)
 
     glance = std::make_unique<TrackGlance>();
     glance->graph().callbacks = graphView.callbacks;
-    glance->graph().onSelectionChanged = [this] (model::NodeId node) { inspector.refresh (activeTrack(), node); };
+    connectCanvas (glance->graph());
     glance->onClose = [this] { closeGlance (GlanceClose::Keep); };
     glance->onExpand = [this] { closeGlance (GlanceClose::Expand); };
     glance->onDiscard = [this] { closeGlance (GlanceClose::Discard); };
@@ -473,7 +592,7 @@ void MainComponent::openGlance (std::size_t returnIndex)
     // Order: main canvas, dimmed layer, track window, then the floating panels on top.
     addAndMakeVisible (*glance);
     dimOverlay.toBehind (glance.get());
-    for (auto* c : std::initializer_list<juce::Component*> { &trackList, &inspector, &topBar, &bottomBar, &statusBar })
+    for (auto* c : std::initializer_list<juce::Component*> { &trackList, &inspector, &mixer, &topBar, &bottomBar, &statusBar })
         c->toFront (false);
 
     projectChanged();   // gives the window its track
@@ -562,16 +681,18 @@ void MainComponent::rebuildSchedules()
     for (std::size_t i = 0; i < project.tracks.size(); ++i)
     {
         const auto& t = project.tracks[i];
-        const auto result = engine::buildSchedule (t);
+        const auto result = engine::buildSchedule (t, project.key);
+        const auto audible = model::isAudible (project, t);
 
         if (result.ok())
             schedules[i] = std::make_shared<const engine::Schedule> (*result.schedule);
 
-        engine.publishSchedule (static_cast<int> (i), t.muted ? nullptr : schedules[i]);
-        views.push_back ({ &t, t.muted ? nullptr : schedules[i], result.validation.unreachable });
+        engine.setTrackMix (static_cast<int> (i), t.volumeDb, t.pan);
+        engine.publishSchedule (static_cast<int> (i), ! audible ? nullptr : schedules[i]);
+        views.push_back ({ &t, ! audible ? nullptr : schedules[i], result.validation.unreachable });
 
         // Warnings: the active track's first; if none, another track's (with its name).
-        const auto issue = t.nodes.empty() || t.muted ? juce::String() : describe (result);
+        const auto issue = t.nodes.empty() || ! audible ? juce::String() : describe (result);
         if (issue.isNotEmpty() && (i == active || problem.isEmpty()))
             problem = i == active ? issue
                                   : juce::String::fromUTF8 (t.name.c_str()) + ": " + issue.substring (0, 1).toLowerCase() + issue.substring (1);
@@ -585,6 +706,7 @@ void MainComponent::rebuildSchedules()
     if (glance != nullptr)
         if (const auto index = glanceTrackIndex())
         {
+            glance->graph().setKeyLock (project.key);
             glance->graph().setTracks ({ views[*index] }, 0);
             const auto& t = project.tracks[*index];
             glance->setTrackInfo (juce::String::fromUTF8 (t.name.c_str()),
@@ -594,6 +716,7 @@ void MainComponent::rebuildSchedules()
     // The canvas shows only one track (graphs never overlap): the active one, or,
     // behind the track window, the track it was opened from. The others keep playing.
     const auto mainActive = glance != nullptr ? std::min (glanceReturnIndex, project.tracks.size() - 1) : active;
+    graphView.setKeyLock (project.key);
     graphView.setTracks ({ views[mainActive] }, 0);
 
     const auto status = problem.isNotEmpty() ? problem : sampleWarning.isNotEmpty() ? sampleWarning : audioWarning;
@@ -705,6 +828,19 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress ('m'))
+    {
+        setMixerShown (! mixer.isVisible());
+        return true;
+    }
+
+    using Clipboard = GraphView::ClipboardAction;
+    if (key == juce::KeyPress ('x', command, 0)) { clipboardAction (Clipboard::Cut);       return true; }
+    if (key == juce::KeyPress ('c', command, 0)) { clipboardAction (Clipboard::Copy);      return true; }
+    if (key == juce::KeyPress ('v', command, 0)) { clipboardAction (Clipboard::Paste);     return true; }
+    if (key == juce::KeyPress ('d', command, 0)) { clipboardAction (Clipboard::Duplicate); return true; }
+    if (key == juce::KeyPress ('a', command, 0)) { editorView().selectAll();               return true; }
+
     if (key == juce::KeyPress ('r'))
     {
         applyRandom (randomKind);
@@ -788,12 +924,13 @@ void MainComponent::resized()
     // Bottom bar: just as wide as its content, centred at the bottom, with the
     // transport exactly in the middle: both side groups get the same width and the
     // right-hand buttons are pushed to the right edge.
-    // [BPM + slider]  [stop, play, pause]  [random, options  undo, redo]
+    // [BPM + slider  key]  [stop, play, pause]  [mixer, MIDI  random, options  undo, redo]
     constexpr int pad = 12;
     constexpr int groupGap = 20;
-    constexpr int bpmWidth = 38 + 170;
+    constexpr int keyWidth = 142;
+    constexpr int bpmWidth = 38 + 150 + 10 + keyWidth;
     constexpr int transportWidth = 3 * 44;
-    constexpr int actionsWidth = 4 * 40 + 2 + 14 + 2;
+    constexpr int actionsWidth = 6 * 40 + 3 * 2 + 2 * 14;
     constexpr int sideWidth = std::max (bpmWidth, actionsWidth);
     constexpr int barWidth = pad + sideWidth + groupGap + transportWidth + groupGap + sideWidth + pad;
 
@@ -806,7 +943,9 @@ void MainComponent::resized()
         auto right = bar.removeFromRight (sideWidth);
 
         bpmLabel.setBounds (left.removeFromLeft (38));
-        bpmSlider.setBounds (left.removeFromLeft (170));
+        bpmSlider.setBounds (left.removeFromLeft (150));
+        left.removeFromLeft (10);
+        keyButton.setBounds (left.removeFromLeft (keyWidth).reduced (0, 2));
 
         auto transport = bar.withSizeKeepingCentre (transportWidth, bar.getHeight());
         stopButton.setBounds (transport.removeFromLeft (44));
@@ -821,6 +960,10 @@ void MainComponent::resized()
         randomOptionsButton.setBounds (right.removeFromRight (40));
         right.removeFromRight (2);
         randomButton.setBounds (right.removeFromRight (40));
+        right.removeFromRight (14);
+        midiButton.setBounds (right.removeFromRight (40));
+        right.removeFromRight (2);
+        mixerButton.setBounds (right.removeFromRight (40));
     }
 
     // Floating warning right above the bar, as long as its text.
@@ -838,10 +981,18 @@ void MainComponent::resized()
 
     // Track list at the top left, aligned with the top bar.
     {
-        constexpr int listWidth = 230;
         const auto top = topBarY;
         const auto listHeight = std::min (trackList.getIdealHeight(), area.getBottom() - 6 - top);
-        trackList.setBounds (area.getX(), top, listWidth, listHeight);
+        trackList.setBounds (area.getX(), top, TrackList::width, listHeight);
+    }
+
+    // The mixer, above the bar and its warning, between the track list and the right panel.
+    {
+        const auto left = trackList.getRight() + 16;
+        const auto right = inspectorShown ? inspectorBounds().getX() - 16 : getWidth() - margin;
+        const auto width = std::min (mixer.getIdealWidth(), std::max (0, right - left));
+        mixer.setBounds (juce::Rectangle<int> (left, area.getBottom() - MixerPanel::height, std::max (0, right - left), MixerPanel::height)
+                             .withSizeKeepingCentre (width, MixerPanel::height));
     }
 
     // Track window and its dimmed background.
@@ -909,6 +1060,7 @@ juce::String MainComponent::randomKindName (RandomKind kind)
         case RandomKind::Algorithm:           return "Algorithm: tree, traversal, siblings";
         case RandomKind::Everything:          return "Everything";
         case RandomKind::EverythingAllTracks: return "Everything, on every track";
+        case RandomKind::Key:                 return "Key and scale, and lock to them";
     }
     return {};
 }
@@ -939,6 +1091,7 @@ void MainComponent::showRandomOptions()
     add (RandomKind::Everything, true, randomKindName (RandomKind::Everything));
     menu.addSeparator();
     add (RandomKind::EverythingAllTracks, true, randomKindName (RandomKind::EverythingAllTracks));
+    add (RandomKind::Key, true, randomKindName (RandomKind::Key));
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&randomOptionsButton),
                         [safe = juce::Component::SafePointer<MainComponent> (this)] (int result)
@@ -968,26 +1121,29 @@ void MainComponent::applyRandom (RandomKind kind)
         if (decodedSamples.count (smp.path) > 0)
             available.push_back (smp.id);
 
+    const auto key = project.key;   // with the lock on, the notes come from it
+
     const bool newShape = kind == RandomKind::Graph || kind == RandomKind::Everything || kind == RandomKind::EverythingAllTracks;
     if (newShape)
         clearSelection();
 
     switch (kind)
     {
-        case RandomKind::Graph:       applyEdit ([seed] (model::Track& t) { model::randomizeGraph (t, seed); }); break;
-        case RandomKind::Notes:       applyEdit ([seed] (model::Track& t) { model::randomizeNotes (t, seed); }); break;
+        case RandomKind::Graph:       applyEdit ([seed, key] (model::Track& t) { model::randomizeGraph (t, seed, key); }); break;
+        case RandomKind::Notes:       applyEdit ([seed, key] (model::Track& t) { model::randomizeNotes (t, seed, key); }); break;
         case RandomKind::Rhythm:      applyEdit ([seed] (model::Track& t) { model::randomizeRhythm (t, seed); }); break;
         case RandomKind::Instruments: applyEdit ([seed, available] (model::Track& t) { model::randomizeInstruments (t, seed, available); }); break;
         case RandomKind::Algorithm:   applyEdit ([seed] (model::Track& t) { model::randomizeAlgorithm (t, seed); }); break;
-        case RandomKind::Everything:  applyEdit ([seed, available] (model::Track& t) { model::randomizeEverything (t, seed, available); }); break;
+        case RandomKind::Everything:  applyEdit ([seed, available, key] (model::Track& t) { model::randomizeEverything (t, seed, available, key); }); break;
         case RandomKind::EverythingAllTracks:
             // A single undo step for every track; each with its own seed.
-            applyProjectEdit ([seed, available] (model::Project& p)
+            applyProjectEdit ([seed, available, key] (model::Project& p)
             {
                 for (std::size_t i = 0; i < p.tracks.size(); ++i)
-                    model::randomizeEverything (p.tracks[i], seed + static_cast<std::uint32_t> (i) * 7919u, available);
+                    model::randomizeEverything (p.tracks[i], seed + static_cast<std::uint32_t> (i) * 7919u, available, key);
             });
             break;
+        case RandomKind::Key: applyProjectEdit ([seed] (model::Project& p) { p.key = model::randomKey (seed); }); break;
     }
 
     // A new shape is framed in the canvas being edited (the track window, if open).
@@ -1089,7 +1245,7 @@ void MainComponent::exportProject (ExportKind kind)
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)
                                           .withTitle ("Nothing to export")
-                                          .withMessage ("No track is playing: check that they have a start and an end, and that they are not muted.")
+                                          .withMessage ("No track is playing: check that they have a start and an end, and that they are not muted or silenced by the solo of another one.")
                                           .withButton ("OK"),
                                       nullptr);
         return;
@@ -1111,7 +1267,7 @@ void MainComponent::exportProject (ExportKind kind)
 
     auto* dialog = new juce::AlertWindow (kind == ExportKind::Wav ? "Export audio (WAV)" : "Export MIDI",
                                           kind == ExportKind::Wav
-                                              ? "Unmuted tracks play, with their instruments and samples, at " + juce::String (p.bpm, 0) + " BPM."
+                                              ? "The tracks that sound play, with their mix, instruments and samples, at " + juce::String (p.bpm, 0) + " BPM."
                                               : "One MIDI track per playing track, with its name, at " + juce::String (p.bpm, 0) + " BPM.",
                                           juce::MessageBoxIconType::NoIcon, this);
     dialog->addComboBox ("length", labels, "Length");
@@ -1211,6 +1367,14 @@ void MainComponent::forgetDecodedSamples()
                                        [&] (const model::Sample& s) { return s.path == it->first; });
         it = used ? std::next (it) : decodedSamples.erase (it);
     }
+}
+
+void MainComponent::forgetClipboardSamples()
+{
+    // The same number can be another sound in another project.
+    for (auto& n : clipboard.nodes)
+        if (! model::instruments::isBuiltIn (n.instrument))
+            n.instrument = 0;   // the track's
 }
 
 void MainComponent::syncSamples()
@@ -1397,8 +1561,8 @@ juce::Rectangle<int> MainComponent::freeCanvasArea() const
     return getLocalBounds().reduced (margin)
                .withTrimmedTop (topBarY + topBarHeight + 8 - margin)
                .withTrimmedRight (inspectorShown ? inspectorWidth + 16 : 0)
-               .withTrimmedLeft (230 + 16)
-               .withTrimmedBottom (barHeight + 16 + (statusBar.isVisible() ? 30 : 0));
+               .withTrimmedLeft (TrackList::width + 16)
+               .withTrimmedBottom (barHeight + 16 + (statusBar.isVisible() ? 30 : 0) + (mixer.isVisible() ? MixerPanel::height : 0));
 }
 
 void MainComponent::parentHierarchyChanged()
@@ -1463,6 +1627,9 @@ void MainComponent::newProject()
         empty.startNode = model::noNode;
         empty.endNode = model::noNode;
         empty.muted = false;
+        empty.soloed = false;
+        empty.volumeDb = 0.0;
+        empty.pan = 0.0;
         if (! model::instruments::isBuiltIn (empty.instrument))
             empty.instrument = model::instruments::piano;   // samples belong to the project being closed
 
@@ -1473,6 +1640,7 @@ void MainComponent::newProject()
         currentFile = juce::File();
         setProject (fresh, 0);
         forgetDecodedSamples();
+        forgetClipboardSamples();
         markSaved();
     });
 }
@@ -1538,6 +1706,7 @@ void MainComponent::openFile (const juce::File& file)
     engine.setBpm (loaded.project.bpm);   // not the slider's value, which has no decimals
     setProject (opened, 0);
     forgetDecodedSamples();
+    forgetClipboardSamples();
     markSaved();
 
     graphView.zoomToFit (freeCanvasArea());

@@ -10,6 +10,8 @@
 #include <thread>
 
 #include "audio/AudioEngine.h"
+#include "audio/LiveMidiInput.h"
+#include "audio/MidiOutSender.h"
 #include "audio/OfflineRender.h"
 #include "engine/Scheduler.h"
 #include "model/DemoProject.h"
@@ -350,4 +352,297 @@ TEST ("audio: editing, samples and transport from another thread while it plays"
     for (int i = 0; i < 3; ++i)
         e.collectGarbage();
     CHECK (e.getNumRetired() <= 1);   // the last built-in sound, held by voices that played it
+}
+
+// ---------------------------------------------------------------------------
+// Mixer
+// ---------------------------------------------------------------------------
+
+namespace
+{
+    // Peak of each side of a held organ note, once any glide is over.
+    std::pair<float, float> levels (double volumeDb, double pan, bool audible = true)
+    {
+        audio::AudioEngine e;
+        e.setTrackMix (0, volumeDb, pan);
+        e.setTracksAudible (audible);
+        e.prepareToPlay (block, 48000.0);
+        e.publishSchedule (0, oneNote (4.0, 1));
+        e.play();
+        Player player (e);
+        player.skip (20);
+        float l = 0.0f, r = 0.0f;
+        for (int i = 0; i < 20; ++i)
+        {
+            player.next();
+            l = std::max (l, player.buffer.getMagnitude (0, 0, block));
+            r = std::max (r, player.buffer.getMagnitude (1, 0, block));
+        }
+        return { l, r };
+    }
+}
+
+TEST ("mixer: volume scales the track, and pan turns the other side down")
+{
+    const auto [l, r] = levels (0.0, 0.0);
+    CHECK (l > 0.01f && r > 0.01f);
+
+    const auto [quietL, quietR] = levels (-20.0, 0.0);
+    CHECK (std::abs (quietL / l - 0.1f) < 0.001f && std::abs (quietR / r - 0.1f) < 0.001f);
+
+    // The reverb of the other side spills over a little: it is a shared room.
+    const auto [leftL, leftR] = levels (0.0, -1.0);
+    CHECK (leftL > 0.9f * l && leftR < 0.15f * r);
+    const auto [rightL, rightR] = levels (0.0, 1.0);
+    CHECK (rightL < 0.15f * l && rightR > 0.9f * r);
+
+    CHECK (levels (model::minVolumeDb, 0.0).first < 1.0e-6f);
+    CHECK (levels (0.0, 0.0, false).first < 1.0e-6f);
+}
+
+TEST ("mixer: a volume change glides instead of jumping")
+{
+    // A very low sine: from one sample to the next it barely moves, so a jump stands out.
+    auto buffer = std::make_shared<juce::AudioBuffer<float>> (2, 96000);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < buffer->getNumSamples(); ++i)
+            buffer->setSample (c, i, 0.5f * std::cos (0.001f * static_cast<float> (i)));
+
+    audio::AudioEngine e;
+    e.prepareToPlay (64, 48000.0);
+    e.setSamples ({ { 7, buffer, 48000.0, 60 } });
+    e.publishSchedule (0, oneNote (3.0, 7));
+    e.play();
+    Player player (e, 64);
+    player.skip (100);
+
+    float last = player.buffer.getSample (0, 63), step = 0.0f;
+    e.setTrackMix (0, -60.0, 0.0);
+    for (int b = 0; b < 30; ++b)
+    {
+        player.next();
+        for (int i = 0; i < 64; ++i)
+        {
+            step = std::max (step, std::abs (player.buffer.getSample (0, i) - last));
+            last = player.buffer.getSample (0, i);
+        }
+    }
+    CHECK (step < 0.002f);
+    CHECK (std::abs (last) < 1.0e-6f);
+}
+
+TEST ("mixer: the WAV follows solo and volume from the first sample")
+{
+    const auto file = juce::File::createTempFile (".wav");
+    auto p = fullProject();
+    p.tracks[3].soloed = true;
+    p.tracks[3].volumeDb = -9.0;
+
+    // In its own slot, so it gets the same noise.
+    auto alone = p;
+    for (std::size_t i = 0; i < alone.tracks.size(); ++i)
+        if (i != 3)
+            alone.tracks[i].nodes.clear();
+    alone.tracks[3].soloed = false;
+    CHECK (! render (p, file).empty());
+    CHECK (render (p, file) == render (alone, file));
+    CHECK (render (p, file) != render (fullProject(), file));
+    file.deleteFile();
+}
+
+// ---------------------------------------------------------------------------
+// MIDI out and in
+// ---------------------------------------------------------------------------
+
+TEST ("midi out: each track on its channel, on time, and stopping leaves no note on")
+{
+    audio::AudioEngine e;
+    e.prepareToPlay (block, 48000.0);
+    e.publishSchedule (0, oneNote (0.5, 1, 1.0));    // from 0.5 to 0.75 s at 120 BPM
+    e.publishSchedule (15, oneNote (3.0, 1));        // still on when it stops
+    Player player (e);
+
+    std::vector<audio::MidiOutNote> sent;
+    const auto collect = [&] { e.getMidiOutQueue().readAll ([&] (const audio::MidiOutNote& n) { sent.push_back (n); }); };
+
+    e.play();
+    player.next();
+    e.stop();
+    player.next();
+    collect();
+    CHECK (sent.empty());   // nothing goes out until it is enabled
+
+    e.setMidiOutEnabled (true);
+    e.play();
+    const auto before = juce::Time::getMillisecondCounterHiRes();
+    player.next();
+    const auto after = juce::Time::getMillisecondCounterHiRes();
+    collect();
+    REQUIRE (sent.size() == 1);
+    CHECK (sent[0].channel == 16 && sent[0].pitch == 60 && sent[0].velocity == 100);
+    const auto blockMs = 1000.0 * block / 48000.0;
+    CHECK (sent[0].timeMs >= before + blockMs && sent[0].timeMs <= after + blockMs);
+
+    // The block where beat 1 falls: 24000 = 46 blocks and 448 samples.
+    player.skip (45);
+    sent.clear();
+    collect();
+    CHECK (sent.empty());
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    player.next();
+    const auto end = juce::Time::getMillisecondCounterHiRes();
+    collect();
+    REQUIRE (sent.size() == 1);
+    CHECK (sent[0].channel == 1);
+    const auto due = blockMs + 1000.0 * 448 / 48000.0;
+    CHECK (sent[0].timeMs >= start + due - 0.03 && sent[0].timeMs <= end + due + 0.03);
+
+    sent.clear();
+    e.pause();
+    player.next();
+    collect();
+    CHECK (sent.size() == 2);
+    for (const auto& n : sent)
+        CHECK (n.velocity == 0);
+}
+
+TEST ("midi out: a note shared by two instruments ends with the last one")
+{
+    std::vector<int> sent;   // velocities
+    const auto send = [&sent] (int channel, int pitch, int velocity)
+    {
+        CHECK (channel == 2 && pitch == 60);
+        sent.push_back (velocity);
+    };
+
+    audio::MidiNoteGate gate;
+    gate.handle ({ 0.0, 2, 60, 0 }, send);     // off without on: ignored
+    gate.handle ({ 0.0, 2, 60, 90 }, send);
+    gate.handle ({ 0.0, 2, 60, 70 }, send);
+    gate.handle ({ 0.0, 2, 60, 0 }, send);
+    CHECK ((sent == std::vector<int> { 90, 0, 70 }));
+    gate.handle ({ 0.0, 2, 60, 0 }, send);
+    CHECK ((sent == std::vector<int> { 90, 0, 70, 0 }));
+
+    gate.handle ({ 0.0, 2, 60, 50 }, send);
+    gate.allNotesOff (send);
+    gate.allNotesOff (send);
+    CHECK ((sent == std::vector<int> { 90, 0, 70, 0, 50, 0 }));
+}
+
+TEST ("midi: with notes going out and coming in, the callback still does not allocate")
+{
+    if (! allocations::available())
+        return;
+
+    audio::AudioEngine e;
+    e.prepareToPlay (block, 48000.0);
+    const auto p = fullProject();
+    for (std::size_t i = 0; i < p.tracks.size(); ++i)
+        e.publishSchedule (static_cast<int> (i), scheduleOf (p.tracks[i]));
+    e.setMidiOutEnabled (true);
+    e.play();
+
+    Player player (e);
+    long total = 0;
+    int out = 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        if (i % 9 == 0) e.liveNoteOn (40 + i % 40, 100, 17);
+        if (i % 9 == 5) e.liveNoteOff (40 + (i - 5) % 40, 17);
+        e.setTrackMix (i % 16, -i % 60, (i % 21 - 10) / 10.0);
+        if (i % 300 == 200) e.restart();
+
+        {
+            const allocations::Scope count;
+            player.next();
+            total += count.changes();
+        }
+        if (i % 20 == 0)   // in between, the queue fills up on purpose
+            e.getMidiOutQueue().readAll ([&out] (const audio::MidiOutNote&) { ++out; });
+    }
+    CHECK (total == 0);
+    CHECK (out > 100);
+}
+
+TEST ("midi in: a live note sounds while it is held, also when stopped")
+{
+    audio::AudioEngine e;
+    e.prepareToPlay (block, 48000.0);
+    Player player (e);
+    CHECK (player.skip (5) < 1.0e-6f);
+    e.liveNoteOn (60, 100, 1);
+    player.skip (10);
+    CHECK (player.skip (100) > 0.01f);
+    e.liveNoteOff (60, 1);
+    player.skip (400);
+    CHECK (player.skip (5) < 1.0e-3f);
+}
+
+TEST ("midi out: the sender delivers each note when it is due, in order, and turns the rest off at the end")
+{
+    audio::AudioEngine e;
+    audio::MidiOutSender sender (e);
+
+    struct Sent { juce::MidiMessage message; double ms; };
+    std::vector<Sent> sent;   // only read once the sender has stopped
+    sender.start ([&sent] (const juce::MidiMessage& m) { sent.push_back ({ m, juce::Time::getMillisecondCounterHiRes() }); });
+
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    auto& queue = e.getMidiOutQueue();
+    queue.push ({ now + 60.0, 1, 60, 100 });
+    queue.push ({ now + 90.0, 1, 60, 0 });
+    queue.push ({ now + 30.0, 2, 64, 80 });   // another track of the same block, due before
+    juce::Thread::sleep (200);
+    sender.stop();
+    CHECK (! sender.isSending());
+
+    REQUIRE (sent.size() == 4);
+    CHECK (sent[0].message.isNoteOn() && sent[0].message.getChannel() == 2 && sent[0].message.getNoteNumber() == 64);
+    CHECK (sent[1].message.isNoteOn() && sent[1].message.getChannel() == 1 && sent[1].message.getVelocity() == 100);
+    CHECK (sent[2].message.isNoteOff() && sent[2].message.getChannel() == 1);
+    CHECK (sent[3].message.isNoteOff() && sent[3].message.getChannel() == 2);   // it was still on
+
+    // Never early. How late depends on how busy the machine is, so the margin is wide.
+    for (const auto& [i, due] : { std::pair { 0, 30.0 }, std::pair { 1, 60.0 }, std::pair { 2, 90.0 } })
+    {
+        const auto late = sent[static_cast<std::size_t> (i)].ms - (now + due);
+        CHECK (late >= 0.0 && late < 100.0);
+    }
+}
+
+TEST ("midi in: a keyboard plays in key, and every note ends with the instrument it began with")
+{
+    audio::AudioEngine e;
+    e.prepareToPlay (block, 48000.0);
+    Player player (e);
+    audio::LiveMidiInput input (e);
+    using News = std::vector<std::pair<int, bool>>;
+
+    input.setTarget (1, { true, 0, model::Scale::Major });
+    input.handle (juce::MidiMessage::noteOn (1, 61, static_cast<juce::uint8> (100)));   // C#: plays C
+    CHECK ((input.takeNews() == News { { 60, true } }));
+    input.handle (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (100)));   // the same note
+    input.takeNews();
+    input.handle (juce::MidiMessage::noteOff (1, 61));
+    CHECK (input.takeNews().empty());   // the other key still holds it
+    player.skip (100);
+    CHECK (player.skip (20) > 0.01f);
+
+    // Another track and key while it is held.
+    input.setTarget (6, {});
+    input.handle (juce::MidiMessage::noteOff (1, 60));
+    CHECK ((input.takeNews() == News { { 60, false } }));
+    player.skip (400);
+    CHECK (player.skip (5) < 1.0e-3f);
+
+    // A device that goes away with keys down.
+    input.setTarget (1, {});
+    input.handle (juce::MidiMessage::noteOn (1, 70, static_cast<juce::uint8> (100)));
+    player.skip (20);
+    input.releaseAll();
+    input.releaseAll();
+    CHECK ((input.takeNews() == News { { 70, true }, { 70, false } }));
+    player.skip (400);
+    CHECK (player.skip (5) < 1.0e-3f);
 }

@@ -24,8 +24,10 @@ public:
 
     EditCallbacks callbacks;
 
-    // Shows the track and the selected node again (noNode = none).
-    void refresh (const model::Track& track, model::NodeId selectedNode);
+    // Shows the track and the selected node again (noNode = none, or several: then
+    // `selectedCount` says how many). With the key lock on, the node shows the notes it
+    // plays, in the key.
+    void refresh (const model::Track& track, model::NodeId selectedNode, int selectedCount, const model::KeyLock& key);
 
     // Height it needs to show all of its content (the instrument list fully open).
     int getIdealHeight() const;
@@ -45,6 +47,12 @@ public:
     bool handlePianoKeyPress (const juce::KeyPress& key);
     bool handlePianoKeyStateChange();
     void releasePianoKeys() { piano.releaseAllKeys(); }
+
+    // A MIDI keyboard, also only with a node selected.
+    void handleMidiNote (int pitch, bool isDown);
+
+    // Instrument of the notes being tried: the selected node's, or the track's.
+    int getAuditionInstrument() const noexcept { return auditionInstrument; }
 
     void paint (juce::Graphics& g) override;
     void resized() override;

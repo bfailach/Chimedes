@@ -7,6 +7,7 @@
 
 #include "engine/Traversal.h"
 #include "engine/TreeBuilder.h"
+#include "model/Scales.h"
 #include "model/Instruments.h"
 #include "model/Units.h"
 
@@ -208,7 +209,7 @@ namespace
     }
 } // namespace
 
-ScheduleResult buildSchedule (const model::Track& track)
+ScheduleResult buildSchedule (const model::Track& track, const model::KeyLock& key)
 {
     ScheduleResult result;
     result.validation = validate (track);
@@ -219,8 +220,14 @@ ScheduleResult buildSchedule (const model::Track& track)
         return result;
     }
 
-    return track.mode == model::PlaybackMode::Timeline ? scheduleTimeline (track, std::move (result))
-                                                       : scheduleAlgorithm (track, std::move (result));
+    result = track.mode == model::PlaybackMode::Timeline ? scheduleTimeline (track, std::move (result))
+                                                         : scheduleAlgorithm (track, std::move (result));
+
+    if (key.enabled && result.schedule.has_value())
+        for (auto& event : result.schedule->events)
+            event.pitches = model::snapToKey (key, event.pitches);
+
+    return result;
 }
 
 } // namespace chimedes::engine

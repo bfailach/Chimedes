@@ -1,5 +1,7 @@
 #include "model/ProjectFile.h"
 
+#include "model/Scales.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -435,6 +437,33 @@ namespace
         return n;
     }
 
+    // An unknown tonic or scale leaves the lock off: locking to another key would
+    // change the music without saying so.
+    KeyLock readKey (const JsonObject& o)
+    {
+        KeyLock key;
+        bool knownRoot = false, knownScale = false;
+
+        if (const auto* root = stringOf (o, "root"))
+            for (int i = 0; i < 12; ++i)
+                if (*root == rootName (i))
+                {
+                    key.root = i;
+                    knownRoot = true;
+                }
+
+        if (const auto* scale = stringOf (o, "scale"))
+            for (const auto& info : allScales())
+                if (*scale == info.id)
+                {
+                    key.scale = info.scale;
+                    knownScale = true;
+                }
+
+        key.enabled = knownRoot && knownScale && boolOr (o, "lock", false);
+        return key;
+    }
+
     Track readTrack (const JsonObject& o, TrackId fallbackId)
     {
         Track t;
@@ -449,6 +478,9 @@ namespace
         t.quantizeBeats = std::clamp (numberOr (o, "quantize", 0.0), 0.0, 16.0);
         t.instrument = idOr (o, "instrument", 1);
         t.muted = boolOr (o, "muted", false);
+        t.soloed = boolOr (o, "solo", false);
+        t.volumeDb = std::clamp (numberOr (o, "volume", 0.0), minVolumeDb, maxVolumeDb);
+        t.pan = std::clamp (numberOr (o, "pan", 0.0), -1.0, 1.0);
 
         // Nodes: those without a valid id or with a repeated id get a new one.
         std::set<NodeId> used;
@@ -512,6 +544,13 @@ std::string projectToJson (const Project& project)
     out += "  \"format\": \"chimedes\",\n";
     out += "  \"version\": " + std::to_string (currentProjectFormatVersion) + ",\n";
     out += "  \"bpm\": " + number (project.bpm) + ",\n";
+
+    // The key: only once it has been used, so other projects do not change.
+    if (project.key != KeyLock{})
+        out += "  \"key\": { \"lock\": " + std::string (project.key.enabled ? "true" : "false")
+             + ", \"root\": " + quoted (rootName (project.key.root))
+             + ", \"scale\": " + quoted (scaleInfo (project.key.scale).id) + " },\n";
+
     out += "  \"tracks\": [";
 
     for (std::size_t ti = 0; ti < project.tracks.size(); ++ti)
@@ -529,6 +568,9 @@ std::string projectToJson (const Project& project)
         out += "      \"quantize\": " + number (t.quantizeBeats) + ",\n";
         out += "      \"instrument\": " + std::to_string (t.instrument) + ",\n";
         out += "      \"muted\": " + std::string (t.muted ? "true" : "false") + ",\n";
+        out += "      \"solo\": " + std::string (t.soloed ? "true" : "false") + ",\n";
+        out += "      \"volume\": " + number (t.volumeDb) + ",\n";
+        out += "      \"pan\": " + number (t.pan) + ",\n";
         out += "      \"start\": " + std::to_string (t.startNode) + ",\n";
         out += "      \"end\": " + std::to_string (t.endNode) + ",\n";
 
@@ -619,6 +661,9 @@ ProjectLoadResult projectFromJson (const std::string& json)
 
     result.project.formatVersion = currentProjectFormatVersion;
     result.project.bpm = std::clamp (numberOr (*object, "bpm", 120.0), 20.0, 400.0);
+
+    if (const auto* f = field (*object, "key"); f != nullptr && f->object() != nullptr)
+        result.project.key = readKey (*f->object());
 
     if (const auto* f = field (*object, "tracks"); f != nullptr && f->array() != nullptr)
     {

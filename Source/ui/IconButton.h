@@ -12,12 +12,14 @@ namespace chimedes::ui
 // Action button drawn as a stroke icon: random (dice), options (sliders), new
 // (sheet), open (folder), save (floppy disk), export (tray), undo and redo (curved
 // arrow), add (plus), close (cross), expand (diagonal arrows), delete (bin) and
-// panel (a window with its right-hand column, filled while the toggle state is on).
+// panel (a window with its right-hand column, filled while the toggle state is on),
+// mixer (faders, on a filled background while the toggle state is on) and MIDI (the
+// round five-pin socket).
 // The name is shown as a tooltip.
 class IconButton : public juce::Button
 {
 public:
-    enum class Icon { Random, Options, New, Open, Save, Export, Undo, Redo, Add, Close, Expand, Delete, Panel };
+    enum class Icon { Random, Options, New, Open, Save, Export, Undo, Redo, Add, Close, Expand, Delete, Panel, Mixer, Midi };
 
     IconButton (const juce::String& name, Icon iconToUse)
         : juce::Button (name), icon (iconToUse)
@@ -239,6 +241,35 @@ public:
 
                 g.drawRoundedRectangle (window, 2.5f, 1.6f);
                 g.drawLine (column.getX(), window.getY(), column.getX(), window.getBottom(), 1.6f);
+                break;
+            }
+
+            case Icon::Mixer:
+            {
+                // Two faders lying down (the upright sliders are the random options).
+                if (getToggleState())
+                {
+                    g.setColour (theme::controlPressed);
+                    g.fillRoundedRectangle (bounds.reduced (2.0f), theme::controlRadius);
+                    g.setColour (colour);
+                }
+
+                for (const auto& [fy, fx] : { std::pair { 4.0f, 11.5f }, std::pair { 9.0f, 5.5f }, std::pair { 14.0f, 9.0f } })
+                {
+                    g.drawLine (x + 1.5f, y + fy, x + 16.5f, y + fy, 1.6f);
+                    g.fillRoundedRectangle (x + fx - 1.5f, y + fy - 2.5f, 3.0f, 5.0f, 1.0f);
+                }
+                break;
+            }
+
+            case Icon::Midi:
+            {
+                g.drawEllipse (box.reduced (1.5f), 1.6f);
+                for (const auto degrees : { -90.0f, -45.0f, 0.0f, 45.0f, 90.0f })
+                {
+                    const auto pin = box.getCentre().getPointOnCircumference (4.6f, juce::degreesToRadians (degrees));
+                    g.fillEllipse (juce::Rectangle<float> (2.2f, 2.2f).withCentre (pin));
+                }
                 break;
             }
 

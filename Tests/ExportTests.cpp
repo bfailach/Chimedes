@@ -140,8 +140,8 @@ TEST ("midi: muted tracks left out, never channel 10, General MIDI program per i
 
     const auto channels = engine::midiChannels (p);
     CHECK (channels.size() == 15);                // the muted bell is left out
-    CHECK (channels.count (model::instruments::bell) == 0);
-    CHECK (channels.at (1) == 0 && channels.at (6) == 1 && channels.at (7) == 2);
+    CHECK (channels.count ({ model::instruments::bell }) == 0);
+    CHECK (channels.at ({ 1 }) == 0 && channels.at ({ 6 }) == 1 && channels.at ({ 7 }) == 2);
 
     std::set<int> distinct;
     for (const auto& [id, channel] : channels)
@@ -152,11 +152,11 @@ TEST ("midi: muted tracks left out, never channel 10, General MIDI program per i
     const auto m = parse (engine::exportMidi (p, engine::exportLengthBeats (p, 1, 1000.0)));
     CHECK (m.trackCount == 16);                   // 15 playing + tempo
     CHECK (m.channels.count (9) == 0);            // percussion
-    CHECK (m.programs.at (channels.at (1)) == 16);    // organ
-    CHECK (m.programs.at (channels.at (6)) == 33);    // bass
-    CHECK (m.programs.at (channels.at (17)) == 0);    // piano
-    CHECK (m.programs.at (channels.at (25)) == 48);   // strings
-    CHECK (m.programs.count (channels.at (7)) == 0);  // sample: no program
+    CHECK (m.programs.at (channels.at ({ 1 })) == 16);    // organ
+    CHECK (m.programs.at (channels.at ({ 6 })) == 33);    // bass
+    CHECK (m.programs.at (channels.at ({ 17 })) == 0);    // piano
+    CHECK (m.programs.at (channels.at ({ 25 })) == 48);   // strings
+    CHECK (m.programs.count (channels.at ({ 7 })) == 0);  // sample: no program
     CHECK (m.balanced);
 }
 

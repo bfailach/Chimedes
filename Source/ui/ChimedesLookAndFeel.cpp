@@ -115,10 +115,30 @@ void ChimedesLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label
     label.setFont (getComboBoxFont (box));
 }
 
+int ChimedesLookAndFeel::getSliderThumbRadius (juce::Slider&)
+{
+    return 6;   // as drawn below
+}
+
 void ChimedesLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
                                             float sliderPos, float, float,
                                             juce::Slider::SliderStyle style, juce::Slider& slider)
 {
+    if (style == juce::Slider::LinearVertical)
+    {
+        const auto cx = static_cast<float> (x) + static_cast<float> (width) * 0.5f;
+        const auto top = static_cast<float> (y);
+        const auto bottom = static_cast<float> (y + height);
+        const auto thumbY = juce::jlimit (top, bottom, sliderPos);
+
+        g.setColour (theme::controlPressed);
+        g.fillRoundedRectangle (cx - 2.0f, top, 4.0f, bottom - top, 2.0f);
+        g.setColour (slider.isEnabled() ? theme::accent : theme::textDisabled);
+        g.fillRoundedRectangle (cx - 2.0f, thumbY, 4.0f, bottom - thumbY, 2.0f);
+        g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ cx, thumbY }));
+        return;
+    }
+
     if (style != juce::Slider::LinearHorizontal)
     {
         juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
@@ -126,15 +146,17 @@ void ChimedesLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
     }
 
     const auto cy = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
-    const auto left = static_cast<float> (x) + 6.0f;
-    const auto right = static_cast<float> (x + width) - 6.0f;
+    const auto left = static_cast<float> (x);
+    const auto right = static_cast<float> (x + width);
     const auto thumbX = juce::jlimit (left, right, sliderPos);
 
     // Full track and the part covered.
     g.setColour (theme::controlPressed);
     g.fillRoundedRectangle (left, cy - 2.0f, right - left, 4.0f, 2.0f);
     g.setColour (slider.isEnabled() ? theme::accent : theme::textDisabled);
-    g.fillRoundedRectangle (left, cy - 2.0f, thumbX - left, 4.0f, 2.0f);
+    // A pan starts in the middle: the part covered goes from there to the thumb.
+    const auto origin = slider.getProperties().contains ("fromCentre") ? (left + right) * 0.5f : left;
+    g.fillRoundedRectangle (std::min (origin, thumbX), cy - 2.0f, std::abs (thumbX - origin), 4.0f, 2.0f);
 
     g.setColour (slider.isEnabled() ? theme::accent : theme::textDisabled);
     g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ thumbX, cy }));
