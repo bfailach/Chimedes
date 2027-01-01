@@ -6,6 +6,18 @@ All notable changes to Chimedes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+Copy and paste, a mixer, a scale and key lock, and MIDI out and in. Projects from earlier versions open and sound as before; 0.1.2 opens the ones saved here without their mix and key.
+
+### Download
+
+- **`Chimedes-0.2.0-windows-x64.exe`**: the app on its own. Download it and run it; nothing to install.
+- **`Chimedes-0.2.0-windows-x64.zip`**: the same executable with the licence files.
+- **`SHA256SUMS.txt`**: checksums to verify the downloads.
+
+Windows may show a SmartScreen warning because the executable is not code-signed yet: choose **More info → Run anyway**.
+
 ### Added
 
 - **Copy and paste** nodes with the edges between them, within a track or from one to another: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D to duplicate, or the right-click menu.
@@ -95,7 +107,8 @@ Windows may show a SmartScreen warning because the executable is not code-signed
 - **Export** to WAV (stereo, 48 kHz, 24-bit) and to standard MIDI files.
 - **Starlight theme**: the canvas is a star atlas that lights up in each note's colour during playback.
 
-[Unreleased]: https://github.com/bfailach/Chimedes/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/bfailach/Chimedes/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bfailach/Chimedes/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/bfailach/Chimedes/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/bfailach/Chimedes/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bfailach/Chimedes/releases/tag/v0.1.0

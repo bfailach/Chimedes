@@ -189,7 +189,7 @@ JUCE/         Git submodule (JUCE 9.0.4)
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/roadmap-light.svg">
-    <img src="docs/images/roadmap-dark.svg" alt="Roadmap drawn as a graph: what shipped in v0.1, then the next release, then, later, up to version 1.0" width="100%">
+    <img src="docs/images/roadmap-dark.svg" alt="Roadmap drawn as a graph: what shipped in v0.1 and v0.2, then what comes next and later, up to version 1.0" width="100%">
   </picture>
 </p>
 
@@ -198,14 +198,12 @@ The roadmap is a graph too: each row is a theme, read from left to right, and ev
 <details>
 <summary><strong>Roadmap as a list</strong></summary>
 
-| Theme | Shipped | Next release | Then | Later |
+| Theme | Shipped in v0.1 | Shipped in v0.2 | Next | Later |
 | --- | --- | --- | --- | --- |
 | Editing | ✅ Graph editor, timeline and algorithm modes | ✅ Copy and paste nodes and subgraphs | Scenes and song mode | Live recording |
 | Sound | ✅ 22 instruments and your own samples | ✅ Mixer: volume, pan, solo | Drum and percussion kit | Effects per track |
 | Generative | ✅ Randomize everything | ✅ Scale and key lock | Probability: weighted edges, random walks | Groove: swing, humanize, Euclidean rhythms |
 | Connect | ✅ WAV and MIDI export | ✅ MIDI out and in | Clock sync (MIDI clock, Ableton Link) | Host VST3 instruments |
-
-The next release is already built on `main`; it only has to be published.
 
 **1.0**: Windows, macOS and Linux builds, with a code-signed Windows executable.
 

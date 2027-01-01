@@ -238,8 +238,8 @@ def roadmap_svg(mode):
 
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
            f'role="img" aria-label="Chimedes roadmap">'
-           '<title>Chimedes roadmap as a graph: shipped in v0.1 (graph editor, instruments and samples, randomize, export), '
-           'then copy and paste, mixer, scale lock, MIDI out and in; then scenes, drum kit, probability, clock sync; '
+           '<title>Chimedes roadmap as a graph: shipped in v0.1 (graph editor, instruments and samples, randomize, export) '
+           'and v0.2 (copy and paste, mixer, scale lock, MIDI out and in); next scenes, drum kit, probability, clock sync; '
            'later live recording, effects, groove and plugins; ending at version 1.0 for Windows, macOS and Linux.</title>'
            '<defs><filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="7"/></filter>'
            '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
@@ -260,19 +260,19 @@ def roadmap_svg(mode):
 
     # Ruler and beat lines, as at the top of the canvas.
     out.append(f'<path d="M28 56H{width - 28}" stroke="{t["grid"]}" stroke-width="1"/>')
-    for label, key in (("SHIPPED", "shipped"), ("NOW · v0.1.2", "now"), ("NEXT RELEASE", "next"), ("THEN", "then"),
+    for label, key in (("SHIPPED", "shipped"), ("v0.1", "now"), ("NOW · v0.2", "next"), ("NEXT", "then"),
                        ("LATER", "later"), ("1.0", "end")):
         x = COLS[key]
         out.append(f'<path d="M{x} 50V{height - 70}" stroke="{t["grid"]}" stroke-width="1"/>')
-        out.append(text(label, x, 38, 13, t["faint"] if key != "now" else t["text"], face=MONO, anchor="middle", tracking=1.2))
+        out.append(text(label, x, 38, 13, t["faint"] if key != "next" else t["text"], face=MONO, anchor="middle", tracking=1.2))
 
     # Lane names on the left, like the track list.
     for (name, pc), y in zip(LANES, ROWS):
         out.append(f'<circle cx="38" cy="{y + 26}" r="3" fill="{pitch(pc, t)}"/>')
         out.append(text(name, 48, y + 30.5, 11.5, t["faint"], face=MONO, tracking=1.0))
 
-    # Playhead on "now".
-    out.append(f'<path d="M{COLS["now"]} 58V{height - 70}" stroke="{t["accent"]}" stroke-opacity="0.55" stroke-width="1.2"/>')
+    # Playhead on the current version.
+    out.append(f'<path d="M{COLS["next"]} 58V{height - 70}" stroke="{t["accent"]}" stroke-opacity="0.55" stroke-width="1.2"/>')
 
     # Edges: straight, stopping at the edge of the node, with an arrowhead.
     def radius(node):
@@ -304,7 +304,7 @@ def roadmap_svg(mode):
     # Nodes: shipped ones lit in their note colour, the rest stars at rest.
     for node_id, col, row, title, detail in NODES:
         x, y = pos[node_id]
-        if node_id in shipped or col == "next":   # the next release is built too
+        if node_id in shipped or col == "next":   # shipped in v0.2
             colour = pitch(LANES[row][1], t)
             out.append(f'<circle cx="{x}" cy="{y}" r="16" fill="{colour}" opacity="0.5" filter="url(#glow)"/>')
             out.append(f'<circle cx="{x}" cy="{y}" r="13" fill="none" stroke="{colour}" stroke-width="1.5" stroke-opacity="0.7"/>')
@@ -320,7 +320,7 @@ def roadmap_svg(mode):
                '<animate attributeName="opacity" values="0.2;0.55;0.2" dur="2.4s" repeatCount="indefinite"/></circle>')
     out.append(f'<circle cx="{x}" cy="{y}" r="15" fill="none" stroke="{t["start"]}" stroke-width="2"/>')
     out.append(f'<circle cx="{x}" cy="{y}" r="9.5" fill="{t["accent"]}"/>')
-    out.append(text("v0.1.2", x, y + 40, 16, t["text"], face=MONO, anchor="middle", halo=t["bg"]))
+    out.append(text("v0.1", x, y + 40, 16, t["text"], face=MONO, anchor="middle", halo=t["bg"]))
     out.append(text("start", x, y + 58, 12.5, t["start"], anchor="middle", halo=t["bg"]))
 
     # 1.0: the end node (violet ring).
@@ -336,7 +336,7 @@ def roadmap_svg(mode):
     ly = height - 34
     lx = 40
     out.append(f'<circle cx="{lx}" cy="{ly - 4}" r="6" fill="{pitch(LANES[0][1], t)}"/>')
-    out.append(text("built", lx + 14, ly, 13, t["secondary"]))
+    out.append(text("shipped", lx + 14, ly, 13, t["secondary"]))
     lx += 100
     out.append(f'<circle cx="{lx}" cy="{ly - 4}" r="5.5" fill="{t["star"]}"/>')
     out.append(text("planned", lx + 14, ly, 13, t["secondary"]))
